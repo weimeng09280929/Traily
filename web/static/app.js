@@ -2,7 +2,10 @@
 (function () {
     "use strict";
 
-    // ===== 全局状态 =====
+    // 全局状态
+    // API base URL：部署在静态托管（HF Spaces）时由 index.html 注入 window.SRA_API_BASE
+    // 指向独立后端（如 Render）；同源部署/本地时不注入则保持相对路径
+    const SRA_API_BASE = (typeof window !== "undefined" && window.SRA_API_BASE) || "";
     const state = {
         currentProjectId: null,
         currentPage: "create",
@@ -287,7 +290,9 @@
             opts.headers["Content-Type"] = "application/json";
             opts.body = JSON.stringify(body);
         }
-        const resp = await fetch(path, opts);
+        // 静态托管场景：为相对路径补上远程后端地址；绝对路径/已带 base 的不重复拼
+        const url = path.startsWith("http") ? path : SRA_API_BASE + path;
+        const resp = await fetch(url, opts);
         if (resp.status === 204) return null;
         let data = null;
         try { data = await resp.json(); } catch (e) { data = null; }
@@ -1284,7 +1289,7 @@
         ]);
         container.appendChild(card);
         // 异步拉取 + 渲染（失败不阻塞 dashboard）
-        fetch("/api/data-sources")
+        fetch(SRA_API_BASE + "/api/data-sources")
             .then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))
             .then(payload => {
                 const list = (payload.sources || []);
