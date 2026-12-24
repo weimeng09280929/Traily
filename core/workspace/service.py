@@ -525,6 +525,7 @@ class WorkspaceService:
                 "text_label": preview_label(p),
                 "reading_scope": p.metadata.get("reading_scope"),
                 "pages_without_text": p.metadata.get("pages_without_text"),
+                "has_uploaded_pdf": bool(p.pdf_path and p.source_stage == "upload"),
                 "relevance": p.metadata.get("relevance", ""),
                 "teaching": bool(p.metadata.get("teaching")),
             }

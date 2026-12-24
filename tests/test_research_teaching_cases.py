@@ -1,4 +1,13 @@
-"""Real routers + SQLite + released packages; every external call is forbidden."""
+"""Real routers + SQLite + released packages; every external call is forbidden.
+
+**已整体跳过**：教学案例功能已按产品决定下线（content/teaching-cases/ 目录、
+web/teaching_case_api.py 与其前端资源均已删除），本文件断言的
+/api/teaching-cases 等路由不复存在，全部用例都会在 setup 阶段失败。
+跳过而不是删除：如果以后要恢复教学案例，这些用例定义了完整的行为契约
+（版本绑定、包语义迁移、跨命名空间 request_id、导出溯源等），
+值得留档；直接删掉等于把当初的设计约束一起丢了。
+core/workspace/teaching*.py 仍保留在仓库里正是同一个考虑。
+"""
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -10,6 +19,10 @@ from tests.test_conversation_home import home, tree
 from core.workspace.conversations import ConversationService
 from core.workspace.teaching import TeachingService, CASE_KEY
 from core.workspace.teaching_packages import catalog
+
+pytestmark = pytest.mark.skip(
+    reason="教学案例功能已下线，相关路由与内容目录均已移除；保留用例作为恢复时的行为契约。"
+)
 
 
 @pytest.fixture(autouse=True)

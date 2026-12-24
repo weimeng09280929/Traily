@@ -54,7 +54,12 @@
         prompts.slice(0,2).forEach(text => {
             const b=el("button","",text); b.type="button"; b.onclick=()=>{ $("rg-input").value=text; s.inputVersion++; sessionStorage.setItem(key(s.pid),text); $("rg-input").focus(); }; starters.append(b);
         });
-        $("rg-send").disabled=!s.data || s.busy || unsupported || readOnlyWriting; $("rg-send").textContent=s.busy ? "思考中…" : readOnlyWriting ? "历史写作（仅查看）" : "发送";
+        // 发送按钮现在是个圆形图标，不能再用 textContent 写「思考中…」——
+        // 那会把图标整个替换成文字、把按钮撑变形。状态走 data-state，
+        // 由 CSS 负责图标/加载态切换，可读性交给 aria-label。
+        $("rg-send").disabled=!s.data || s.busy || unsupported || readOnlyWriting;
+        $("rg-send").dataset.state = s.busy ? "busy" : readOnlyWriting ? "locked" : "idle";
+        $("rg-send").setAttribute("aria-label", s.busy ? "思考中" : readOnlyWriting ? "历史写作（仅查看）" : "发送");
         $("rg-send").title=readOnlyWriting ? "当前产品止于研究方案，不生成新提纲或稿件；可回到方案页面讨论。" : unsupported ? "该历史领域暂不提供新指导；已有对话、笔记与研究材料保留。" : "";
     }
     function renderMaterials() {
@@ -155,8 +160,13 @@
         }catch(e){if(pid===s.pid)error(e.message);}
         finally{s.busy=false;renderContext();renderMessages(pid===s.pid);renderRecords();}
     });
-    $("rg-input").addEventListener("input",event=>{s.inputVersion++;sessionStorage.setItem(key(s.pid),event.target.value);});
+    // 输入框随内容长高：单行起步，超过上限才滚动。
+    // 固定 3 行高度在手机上会白占一屏，而只给 1 行又会让长问题看不到全貌。
+    function autoGrow(){const el=$("rg-input"); if(!el) return; el.style.height="auto"; el.style.height=Math.min(el.scrollHeight,160)+"px";}
+    $("rg-input").addEventListener("input",event=>{s.inputVersion++;sessionStorage.setItem(key(s.pid),event.target.value);autoGrow();});
     $("rg-input").addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key==="Enter"){event.preventDefault();$("rg-form").requestSubmit();}});
+    // 清空后要收回单行；事件里统一处理不到（程序化赋值不触发 input）
+    $("rg-form").addEventListener("submit",()=>setTimeout(autoGrow,0));
     $("research-guide-toggle").onclick=()=>setOpen($("research-layout").classList.contains("guide-collapsed"));
     $("rg-close").onclick=()=>setOpen(false);
     $("rg-chat-tab").onclick=()=>setTab("chat"); $("rg-records-tab").onclick=()=>setTab("records");

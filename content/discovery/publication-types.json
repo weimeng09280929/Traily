@@ -1,0 +1,54 @@
+[
+  {
+    "entry_id": "NIS-conference-B-1",
+    "year": 2012,
+    "title": "Permission Evolution in the Android Ecosystem",
+    "first_author": "Xuetao Wei",
+    "doi": "10.1145/2420950.2420956",
+    "form": "regular",
+    "checked": "2026-12-22",
+    "basis": "正式论文集的 Technical Program → Mobile Security 列出该文，印刷页 31–40。对照会议技术论文征稿规则，按主会正式长文处理。",
+    "sources": [
+      {
+        "label": "ACSAC 2012 论文集目录 · PDF 第 5 页",
+        "url": "https://www.acsac.org/2012/proceedings/2012-acsac-proceedings.pdf#page=5"
+      },
+      {
+        "label": "文章起始页 · PDF 第 47 页",
+        "url": "https://www.acsac.org/2012/proceedings/2012-acsac-proceedings.pdf#page=47"
+      },
+      {
+        "label": "ACSAC 技术论文征稿说明",
+        "url": "https://www.acsac.org/2012/cfp/papers/"
+      },
+      {
+        "label": "Crossref 书目及页码",
+        "url": "https://api.crossref.org/works/10.1145/2420950.2420956"
+      }
+    ]
+  },
+  {
+    "entry_id": "AI-conference-A-2",
+    "year": 2020,
+    "title": "The Hateful Memes Challenge: Detecting Hate Speech in Multimodal Memes",
+    "first_author": "Douwe Kiela",
+    "publication_url": "https://proceedings.neurips.cc/paper_files/paper/2020/hash/1b84c4cee2b8b3d823b30e2d604b1878-Abstract.html",
+    "form": "full",
+    "checked": "2026-12-22",
+    "basis": "会议录用名单与正式论文集第 33 卷（2611–2624 页）均列出该文。按当届 Full paper 征稿及录用记录核对。",
+    "sources": [
+      {
+        "label": "NeurIPS 2020 正式论文集 · 第 33 卷",
+        "url": "https://proceedings.neurips.cc/paper_files/paper/2020/hash/1b84c4cee2b8b3d823b30e2d604b1878-Abstract.html"
+      },
+      {
+        "label": "当届录用论文名单 · 按题名定位",
+        "url": "https://neurips.cc/Conferences/2020/AcceptedPapersInitial#:~:text=The%20Hateful%20Memes%20Challenge"
+      },
+      {
+        "label": "当届 Full paper 征稿说明",
+        "url": "https://neurips.cc/Conferences/2020/CallForPapers"
+      }
+    ]
+  }
+]

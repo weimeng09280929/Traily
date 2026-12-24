@@ -58,7 +58,7 @@ def classify_failure(message: str) -> str:
     return "unknown"
 
 
-def http_get(url, *, timeout, params=None, headers=None):
+def http_get(url, *, timeout, params=None, headers=None, max_bytes=None):
     """来源检索统一 GET：默认尊重环境代理，可选来源级直连。"""
     from core.invocation_audit import ACTIVE
     from core.tools.search_result import retry_delay
@@ -73,7 +73,19 @@ def http_get(url, *, timeout, params=None, headers=None):
     trace.append(record)
     try:
         response = requests.get(url, params=params, headers=headers, timeout=timeout,
-                                proxies=_source_proxies(), allow_redirects=False)
+                                proxies=_source_proxies(), allow_redirects=False, **({"stream": True} if max_bytes else {}))
+        if max_bytes:
+            try:
+                chunks=[];size=0
+                for chunk in response.iter_content(65536):
+                    size+=len(chunk)
+                    if size>max_bytes or time.monotonic()-started>25:
+                        raise requests.RequestException("来源超过允许大小")
+                    chunks.append(chunk)
+                response._content=b"".join(chunks)
+                response._content_consumed=True
+            finally:
+                response.close()
         record["http_status"] = response.status_code
         if audit:
             audit.finish(ticket, outcome="success" if response.status_code < 300 else "http_error",

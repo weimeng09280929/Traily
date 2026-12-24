@@ -32,6 +32,10 @@ class CrossrefPaper:
     citation_count: int = 0
     url: str = ""
     source_subquery: str = ""
+    author_orcids: list[str] = field(default_factory=list)
+    author_affiliations: list[list[str]] = field(default_factory=list)
+    work_type: str = ""
+    issn: list[str] = field(default_factory=list)
 
     def to_meta_dict(self) -> dict:
         return {
@@ -81,7 +85,7 @@ def search_crossref(
         "query.bibliographic": cleaned,
         "rows": min(max(1, max_results), 100),
         "mailto": _CONTACT,
-        "select": "DOI,title,author,published-print,published-online,published,issued,created,URL,is-referenced-by-count,container-title,abstract",
+        "select": "DOI,title,author,published-print,published-online,published,issued,created,URL,is-referenced-by-count,container-title,abstract,type,ISSN",
     }
     filters = []
     if year_from is not None:
@@ -98,7 +102,9 @@ def search_crossref(
         items = payload["items"]
         if not isinstance(items, list):
             raise ValueError("items is not a list")
-    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as exc:
+    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        if isinstance(exc, RuntimeError) and getattr(exc, "reason", None) != "local_calls_disabled":
+            raise
         logger.warning("Crossref 检索失败（query=%r）: %s", query, exc)
         return SearchResults.failure(exc,response)
 
@@ -110,10 +116,14 @@ def search_crossref(
             if not doi or not title:
                 continue
             authors = []
+            orcids = []
+            affiliations = []
             for author in item.get("author") or []:
                 name = " ".join(part for part in (author.get("given", ""), author.get("family", "")) if part).strip()
                 if name:
                     authors.append(name)
+                    orcids.append(author.get("ORCID") or "")
+                    affiliations.append([org["name"] for org in author.get("affiliation") or [] if org.get("name")])
             papers.append(CrossrefPaper(
                 doi=doi,
                 title=title,
@@ -124,6 +134,10 @@ def search_crossref(
                 citation_count=item.get("is-referenced-by-count") or 0,
                 url=f"https://doi.org/{doi}",
                 source_subquery=source_subquery,
+                author_orcids=orcids,
+                author_affiliations=affiliations,
+                work_type=item.get("type") or "",
+                issn=item.get("ISSN") or [],
             ))
         except (AttributeError, IndexError, TypeError, ValueError) as exc:
             logger.warning("解析 Crossref 论文失败: %s", exc)

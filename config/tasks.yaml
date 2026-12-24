@@ -71,6 +71,20 @@ tasks:
     temperature: 0.2
     description: "对论文 chunk 生成摘要用于检索增强"
 
+  full_paper_reading:
+    provider: deepseek
+    model: deepseek-v4.1-flash-1017
+    context_tokens: 98304
+    max_tokens: 8192
+    description: "按物理页读取单篇论文，使用保守的工作台上下文额度"
+
+  full_paper_comparison:
+    provider: deepseek
+    model: deepseek-v4.1-flash-1017
+    context_tokens: 229376
+    max_tokens: 24576
+    description: "同一请求提供两篇版本固定 PDF 的可提取全文"
+
   # 领域知识抽取：从论文抽取「研究对象-评价指标-方法条件」三元组
   # （领域自适应：三元组语义由 core/knowledge/domain_profile.py 按研究领域解析）
   material_knowledge_extract:

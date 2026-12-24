@@ -1,0 +1,95 @@
+[
+  {
+    "provider": "Crossref",
+    "source_url": "https://api.crossref.org/works/10.1145%2F359340.359342",
+    "title": "A method for obtaining digital signatures and public-key cryptosystems",
+    "authors": [
+      "R. L. Rivest",
+      "A. Shamir",
+      "L. Adleman"
+    ],
+    "year": 1978,
+    "venue": "Communications of the ACM",
+    "work_type": "journal-article",
+    "doi": "10.1145/359340.359342",
+    "issn": [
+      "0001-0782",
+      "1557-7317"
+    ],
+    "issn_types": [
+      {
+        "value": "0001-0782",
+        "type": "print"
+      },
+      {
+        "value": "1557-7317",
+        "type": "electronic"
+      }
+    ],
+    "orcids": [
+      null,
+      null,
+      null
+    ],
+    "openalex_id": null,
+    "source_id": null,
+    "relations": {}
+  },
+  {
+    "provider": "Crossref",
+    "source_url": "https://api.crossref.org/works/10.1145%2F2660267.2660315",
+    "title": "Security Analysis of the Estonian Internet Voting System",
+    "authors": [
+      "Drew Springall",
+      "Travis Finkenauer",
+      "Zakir Durumeric",
+      "Jason Kitcat",
+      "Harri Hursti",
+      "Margaret MacAlpine",
+      "J. Alex Halderman"
+    ],
+    "year": 2014,
+    "venue": "Proceedings of the 2014 ACM SIGSAC Conference on Computer and Communications Security",
+    "work_type": "proceedings-article",
+    "doi": "10.1145/2660267.2660315",
+    "issn": [],
+    "issn_types": [],
+    "orcids": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "openalex_id": null,
+    "source_id": null,
+    "relations": {}
+  },
+  {
+    "provider": "Crossref",
+    "source_url": "https://api.crossref.org/works/10.1145%2F1655008.1655010",
+    "title": "TrackBack spam",
+    "authors": [
+      "Elie Bursztein",
+      "Peifung E. Lam",
+      "John C. Mitchell"
+    ],
+    "year": 2009,
+    "venue": "Proceedings of the 2009 ACM workshop on Cloud computing security",
+    "work_type": "proceedings-article",
+    "doi": "10.1145/1655008.1655010",
+    "issn": [],
+    "issn_types": [],
+    "orcids": [
+      null,
+      null,
+      null
+    ],
+    "openalex_id": null,
+    "source_id": null,
+    "source_type": null,
+    "relations": {}
+  }
+]

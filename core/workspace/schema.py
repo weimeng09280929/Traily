@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from core.workspace.plan_schema import ResearchPlan
 
 Area = Literal["overview", "literature", "question", "study", "writing"]
+MAX_COMPARISON_CITATIONS = 32
 ItemKind = Literal["note", "question", "plan", "result", "finding", "outline"]
 
 
@@ -280,10 +281,11 @@ class Message(Contract):
     research_gaps: list[ResearchGapSnapshot] = Field(default_factory=list, max_length=3)
     research_gap_fingerprint: str | None = None
     reading_materials: list[dict] = Field(default_factory=list, max_length=12)
-    reading_citations: list[GapSourceSnapshot] = Field(default_factory=list, max_length=8)
+    reading_citations: list[GapSourceSnapshot] = Field(default_factory=list, max_length=MAX_COMPARISON_CITATIONS)
     reading_fingerprint: str | None = None
     reading_guide: dict | None = None
     reading_question: str | None = Field(default=None, max_length=360)
+    direction_discovery: dict | None = None
     # Server-authored task delivery metadata; not accepted in GuideDraft output.
     research_task_id: str | None = None
     report_version: int | None = None

@@ -1,4 +1,4 @@
-/* 科研 Agent 系统前端逻辑 —— 单页应用，原生 JS 实现 */
+/* Traily 研迹前端逻辑 —— 单页应用，原生 JS 实现 */
 (function () {
     "use strict";
 
@@ -778,7 +778,7 @@
 
         if (state.currentPage !== "create" && state.currentPage !== "dashboard"
             && state.currentPage !== "reading-method" && state.currentPage !== "writing-method"
-            && state.currentPage !== "methods"
+            && state.currentPage !== "methods" && state.currentPage !== "discovery"
             && !state.currentProjectId) {
             content.appendChild(renderNoProject());
             return;
@@ -788,6 +788,7 @@
             case "dashboard": renderDashboard(content); break;
             case "project-overview": window.SRA_WORKSPACE_VIEW.mountOverview(content,window.__sraApp); break;
             case "create": renderCreate(content); break;
+            case "discovery": window.SRA_DISCOVERY.mount(content, window.__sraApp); break;
             case "topic-discovery": renderTopicDiscovery(content); break;
             case "progress": renderProgress(content); break;
             case "research-report": renderResearchReport(content); break;
@@ -891,7 +892,7 @@
         );
         return el("section", {class:"card quick-start-guide", "aria-label":"科研工作台使用说明"}, [
             el("div",{class:"quick-start-heading"},[
-                el("h3", {class:"card-title"}, "科研工作台 · 从兴趣到有依据的研究方案"),
+                el("h3", {class:"card-title"}, "从兴趣到有依据的研究方案"),
                 el("button", {class:"btn btn-secondary btn-sm", onclick:()=>setActivePage("create")}, "新建 / 继续项目"),
             ]),
             el("p", {class:"muted small"}, "明确目标与条件 → 了解研究现状 → 确认研究问题 → 形成并审阅方案。在科研对话主页讨论，关键选择由你确认；方案不代表结论已验证。"),
@@ -2506,6 +2507,7 @@
             const unlinked = (unlinkedData && unlinkedData.papers) || [];
             state.papersCache = papers; // 供 rerenderPaperList 前端过滤复用
             clear(content);
+            window.SRA_DISCOVERY?.projectMaterials(content, paperProjectId);
 
             // ===== 未入库候选视图 =====
             if (state.papersView === "unlinked") {
@@ -2639,8 +2641,8 @@
         // 中科院分区筛选
         const casSel = el("select", { class: "input paper-filter-select paper-filter-cas" });
         [
-            ["", "全部分区"],
-            ["1", "1区（顶刊）"],
+            ["", "历史分区筛选（未核验）"],
+            ["1", "历史1区（未核验）"],
             ["2", "2区"],
             ["3", "3区"],
             ["4", "4区"],
@@ -2654,7 +2656,7 @@
         const ifMin = el("input", {
             class: "input paper-filter-year paper-filter-if",
             type: "number", min: "0", max: "100", step: "0.1",
-            placeholder: "最低IF",
+            placeholder: "历史最低IF（未核验）",
             value: F.ifMin,
         });
         ifMin.addEventListener("input", () => { F.ifMin = ifMin.value; rerenderPaperList(); });
@@ -2665,8 +2667,8 @@
             ["newest", "年份 ↓（最新优先）"],
             ["oldest", "年份 ↑（最早优先）"],
             ["relevance", "相关度 ↓"],
-            ["if_desc", "影响因子 ↓"],
-            ["if_asc", "影响因子 ↑"],
+            ["if_desc", "历史参考 IF ↓（未核验）"],
+            ["if_asc", "历史参考 IF ↑（未核验）"],
             ["title", "标题 A→Z"],
         ].forEach(([val, label]) => {
             sortSel.appendChild(el("option", { value: val, text: label }));
@@ -3100,6 +3102,11 @@
     function renderPaperItem(p) {
         const item = el("div", { class: "list-item" });
         item.setAttribute("data-paper-id", p.paper_id || "");
+        const identityProject = state.currentProjectId;
+        window.SRA_DISCOVERY?.paperOrigin(item, identityProject, p);
+        window.SRA_PAPER_IDENTITY?.attach(item, identityProject, p, () => {
+            if (state.currentProjectId === identityProject && state.currentPage === "papers") renderPage(true);
+        });
         const headChildren = [
             el("span", { class: "list-item-title", text: p.title || "(无标题)" }),
             p.year ? el("span", { class: "badge badge-info badge-stage", text: String(p.year) }) : null,
@@ -3108,16 +3115,16 @@
 
         // 期刊影响因子徽章（IF > 0 才显示）
         const ifVal = Number(p.impact_factor) || 0;
-        if (ifVal > 0) {
+        if (ifVal > 0 && !p.channel_evaluation_summary) {
             const ifCls = ifVal >= 15 ? "badge-if-high" : (ifVal >= 8 ? "badge-if-mid" : "badge-if-low");
             headChildren.push(el("span", {
                 class: `badge ${ifCls}`,
                 title: p.cas_subcategory || "",
-                text: `IF ${ifVal.toFixed(1)}`,
+                text: `历史参考 IF ${ifVal.toFixed(1)}（未核验）`,
             }));
         }
         // 中科院分区标签
-        if (p.cas_zone) {
+        if (p.cas_zone && !p.channel_evaluation_summary) {
             const zoneCls = p.cas_zone === "1" ? "badge-cas-1" : (p.cas_zone === "2" ? "badge-cas-2" : "badge-cas-low");
             const zoneText = p.is_top_journal ? `${p.cas_zone}区 Top` : `${p.cas_zone}区`;
             headChildren.push(el("span", {
@@ -3812,7 +3819,7 @@
                     },
                 });
                 link.style.cursor = "pointer";
-                link.style.color = "var(--color-primary)";
+                link.style.color = "var(--color-heading)";
                 link.style.textDecoration = "underline";
                 evItem.appendChild(link);
                 if (refObj.title && refTitle !== refId) {
@@ -3840,7 +3847,7 @@
                     },
                 });
                 link.style.cursor = "pointer";
-                link.style.color = "var(--color-primary)";
+                link.style.color = "var(--color-heading)";
                 link.style.textDecoration = "underline";
                 evItem.appendChild(link);
             } else {
@@ -3932,7 +3939,7 @@
         // 期刊质量信息行
         let qualityHtml = "";
         const ifVal = Number(p.impact_factor) || 0;
-        if (ifVal > 0 || p.cas_zone) {
+        if (!p.channel_evaluation_summary && (ifVal > 0 || p.cas_zone)) {
             qualityHtml = `<dt>期刊质量</dt><dd>`;
             if (ifVal > 0) qualityHtml += `影响因子 <strong>${ifVal.toFixed(1)}</strong>`;
             if (p.cas_zone) qualityHtml += ` · 中科院 ${p.cas_zone}区${p.is_top_journal ? " Top" : ""}`;

@@ -167,6 +167,13 @@ class OpenAIProvider(LLMProvider):
 
     def complete(self, request: LLMRequest, model: str) -> LLMResponse:
         messages = self._build_messages(request)
+        headers, body = self._gateway_extras(request, model)
+        # body 里的 models/provider 是网关私有字段，只能经 extra_body 进 JSON
+        extra = {}
+        if body:
+            extra["extra_body"] = body
+        if headers:
+            extra["extra_headers"] = headers
         try:
             resp = self._request(
                 self._client.chat.completions.create,
@@ -175,11 +182,10 @@ class OpenAIProvider(LLMProvider):
                 temperature=request.temperature,
                 max_tokens=request.max_tokens,
                 stop=request.stop,
+                **extra,
             )
         except Exception as e:
-            raise LLMError(
-                f"模型请求失败 [{type(e).__name__}]，请查看原请求状态后明确重试"
-            ) from e
+            raise self._translate_error(e) from e
 
         text = resp.choices[0].message.content or ""
         # 剥离推理模型（MiniMax-M3 / glm-5.3-flash 等）拼进 content 的 <think> 思考链，只留最终答复
@@ -221,6 +227,12 @@ class OpenAIProvider(LLMProvider):
         schema_json = schema.model_json_schema()
 
         messages = self._build_messages_for_structured(request, schema)
+        headers, body = self._gateway_extras(request, model)
+        extra = {}
+        if body:
+            extra["extra_body"] = body
+        if headers:
+            extra["extra_headers"] = headers
 
         try:
             resp = self._request(
@@ -231,15 +243,62 @@ class OpenAIProvider(LLMProvider):
                 max_tokens=request.max_tokens,
                 response_format={"type": "json_object"},
                 automatic_retry=request.automatic_retry,
+                **extra,
             )
         except Exception as e:
-            raise LLMError(
-                f"方案模型请求失败 [{type(e).__name__}]，原消息已保留，请核对状态后明确重试"
-            ) from e
+            raise self._translate_error(e) from e
 
         from core.invocation_audit import span
         with span("phase", "model", "structure_validation"):
             return self._parse_structured(resp, request)
+
+    def _gateway_extras(self, request, model: str) -> tuple[dict, dict]:
+        """取出网关扩展信息，拆成 (请求头, 请求体附加字段)。
+
+        只有调用方显式往 ``request.extra["gateway"]`` 里塞了 ``GatewayHints``
+        才会做任何事。没塞就返回两个空 dict，provider 行为与改造前逐字节一致，
+        所以离线环境、其他 provider、既有单测都不受影响。
+
+        **请求体附加字段必须走 ``extra_body``**：``models`` / ``provider``
+        是 TokenDance 的私有字段，OpenAI SDK 的 ``create()`` 有严格的参数表，
+        直接展开成关键字参数会抛 ``TypeError: unexpected keyword argument``。
+        ``extra_body`` 是 SDK 官方留的口子——原样合并进 JSON body，不做校验。
+        """
+        hints = (request.extra or {}).get("gateway")
+        if hints is None:
+            return {}, {}
+        try:
+            return hints.headers(), hints.body_extras(model)
+        except Exception:  # noqa: BLE001 - 扩展字段拼错不该让调用失败
+            return {}, {}
+
+    def _translate_error(self, exc: Exception) -> Exception:
+        """把 SDK 异常翻译成本系统自己的异常类型。
+
+        优先看响应头 ``TokenDance-Recovery-Action``——它比解析错误文案可靠得多：
+        各家上游的错误字符串五花八门，但响应头是网关自己写的结构化字段。
+        没有这个头就退回通用 ``LLMError``，保持"可能是临时故障，可以重试"的语义。
+        """
+        from core.llm.base import LLMGatewayError
+        from core.llm.gateway_hints import parse_recovery_action, recovery_message
+
+        action = None
+        response = getattr(exc, "response", None)
+        if response is not None:
+            try:
+                action = parse_recovery_action(
+                    response.headers.get("TokenDance-Recovery-Action")
+                )
+            except Exception:  # noqa: BLE001 - 读不到头就按普通错误处理
+                action = None
+        if action:
+            return LLMGatewayError(
+                recovery_message(action) or "模型调用失败，需要处理后重试",
+                recovery_action=action,
+            )
+        return LLMError(
+            f"模型请求失败 [{type(exc).__name__}]，请查看原请求状态后明确重试"
+        )
 
     def _parse_structured(self, resp, request):
         schema = request.output_schema

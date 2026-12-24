@@ -10,7 +10,12 @@ from core.knowledge.reading_methodology import build_reading_hint
 from core.workspace.schema import Area, DirectPaperWireDraft, GuideDraft, GuideWireDraft, SuggestedItem
 from core.workspace.guidance_policy import strategy, is_paused, turn_preferences
 from core.workspace.research_coach import COACH_POLICY, GAP_POLICY, gap_requested
-from core.workspace.paper_reading import MAX_PLAN_PAPERS, bound_papers, fit_prompt, numbered_papers, paper_selection, provided_paper, reading_query
+from core.workspace.paper_reading import MAX_PLAN_PAPERS, bound_papers, fit_prompt, numbered_papers, paper_selection, provided_paper, reading_query, resolve_reading_materials
+from core.workspace.paper_comparison import (
+    INSTRUCTIONS as COMPARISON_INSTRUCTIONS, REQUEST as COMPARISON_REQUEST,
+    PaperComparisonDraft, comparison_guidance, comparison_requested,
+)
+from core.workspace.full_paper import extract_pdf, local_original, pdf_version
 from core.workspace.reading_coverage import asked_points
 from core.workspace.service import AREA_LABELS, WorkspaceError, WorkspaceService
 from core.research_scope import SCOPE_NOTICE
@@ -172,9 +177,34 @@ def build_guide_context(
     if not set(selected_paper_ids) <= set(papers):
         raise WorkspaceError("当前选中的论文不属于该项目")
     selection_text = "只看这篇论文" if target else text
+    comparison = bool(not target and not gap_requested(text) and selected_paper_ids and comparison_requested(text))
     selection_purpose = ("comparison" if not reading_guide and len(selected_paper_ids) >= 2
                          and gap_requested(text) else reading_purpose)
-    chosen_ids, single, reading = paper_selection(list(papers.values()), selected_paper_ids, topic, selection_text, selection_purpose)
+    chosen_ids, single, reading, skipped_materials, resolved_materials = resolve_reading_materials(
+        list(papers.values()), selected_paper_ids, topic, selection_text, selection_purpose,
+        service.store.get_paper_chunks, service.store._db_path.parent)
+    alias_only_comparison = (len(selected_paper_ids) >= 2 and len(chosen_ids) == 1 and resolved_materials
+                             and COMPARISON_REQUEST.search(text))
+    comparison = comparison and (not single or bool(resolved_materials))
+    if alias_only_comparison or comparison and len(chosen_ids) != 2:
+        raise WorkspaceError("论文对照需要两篇独立的可读原文。书目线索和它关联的 PDF 只计一篇，请调整勾选。")
+    comparison_pdfs = []
+    identities = []
+    if comparison:
+        from core.workspace.paper_identity import normalize_doi
+
+        identities = [service.store.get_kv("paper-identity:"+pid) or {} for pid in chosen_ids]
+        dois = [normalize_doi((identity.get("adopted") or {}).get("doi") or "") for identity in identities]
+        if dois[0] and dois[0] == dois[1]:
+            raise WorkspaceError("所选材料对应同一项研究，请再选一篇独立论文")
+        paths = [local_original(papers[pid], service.store._db_path.parent) for pid in chosen_ids]
+        if all(paths):
+            comparison_pdfs = [extract_pdf(papers[pid], path) for pid, path in zip(chosen_ids, paths)]
+    if target and resolved_materials:
+        resolved_target = next((r for r in resolved_materials if r['clue_id']==target['paper_id']), None)
+        if resolved_target:
+            if reading_guide: reading_guide = {**reading_guide, 'paper_id':resolved_target['paper_id']}
+            if reading_followup: reading_followup = {**reading_followup, 'paper_id':resolved_target['paper_id']}
     question = (reading_followup or {}).get("question") or text[:360]
     prior_intent = reading_query(question, selection_purpose)[0]
     current_intent = reading_query(text, selection_purpose)[0]
@@ -184,14 +214,35 @@ def build_guide_context(
     selection_query = text + ("\n" + question if use_prior_query else "")
     candidate = bool(READING_CANDIDATE and reading and single)
     paper_context = []
-    for pid in chosen_ids:
+    for index, pid in enumerate(chosen_ids):
         p = papers[pid]
+        if comparison_pdfs:
+            pdf = comparison_pdfs[index]
+            paper_context.append({"paper_id":pid, "title":p.title, "pdf_version":pdf["pdf_version"],
+                                  "abstract":"", "preview_origin":None, "excerpts":[], "selection_note":""})
+            continue
         use_chunks = bool(reading or selected_paper_ids)
         chunks = service.store.get_paper_chunks(pid) if use_chunks else []
         paper_context.append(provided_paper(p,chunks,text=selection_query,purpose=selection_purpose,
                                            choose_excerpts=use_chunks,candidate=candidate,
-                                           complete_motivation=COMPLETE_METHOD_MOTIVATION))
-    paper_context = bound_papers(paper_context)
+                                           complete_motivation=COMPLETE_METHOD_MOTIVATION,
+                                           comparison=comparison))
+        if use_chunks and p.pdf_path:
+            if path := local_original(p, service.store._db_path.parent):
+                paper_context[-1]["pdf_version"] = pdf_version(path)
+    if comparison:
+        if not comparison_pdfs and any(not p["excerpts"] for p in paper_context):
+            raise WorkspaceError("论文对照需要两篇有可读正文的原文，请补充正文或原文关联后再比较。")
+        for paper, identity in zip(paper_context, identities):
+            if identity.get("local", {}).get("version") == "preprint" and (adopted := identity.get("adopted")):
+                paper["selection_note"] += " 当前原件是预印本，已关联正式发表版《"+adopted["title"]+"》。引文仍指向上传版本。"
+    if paper_context and (skipped_materials or resolved_materials):
+        notes = ['跳过《'+p['title']+'》：'+p['reason'] for p in skipped_materials[:12]]
+        notes += ['线索《'+p['clue_title']+'》使用关联原文《'+p['title']+'》；引文指向实际原文材料。' for p in resolved_materials]
+        if len(skipped_materials)>12: notes.append('其余'+str(len(skipped_materials)-12)+'项未选入，请在文献库核对正文状态。')
+        paper_context[0]['selection_note'] = (paper_context[0]['selection_note']+' '+'；'.join(notes)).strip()
+    if not comparison_pdfs:
+        paper_context = bound_papers(paper_context)
     chosen_items = items[-10:]
     branch = mainline["flow"]
     branch_ids = {
@@ -210,6 +261,7 @@ def build_guide_context(
     if selected_item_id and by_id[selected_item_id] not in chosen_items:
         chosen_items.append(by_id[selected_item_id])
     return {
+        **({"_comparison_pdfs": comparison_pdfs} if comparison_pdfs else {}),
         "topic": topic,
         "area": AREA_LABELS[area],
         "revision": workspace.revision,
@@ -220,7 +272,9 @@ def build_guide_context(
         },
         "selected_item_id": selected_item_id,
         "reading_selection": {"active":reading, "single_paper":single, "paper_ids":chosen_ids,
-                              "intent": reading_query(selection_query, selection_purpose)[0]},
+                              **({"comparison": True} if comparison else {}),
+                              "intent": reading_query(selection_query, selection_purpose)[0],
+                              "skipped_materials":skipped_materials,"resolved_materials":resolved_materials},
         "reading_candidate": candidate,
         "reading_question": question if reading else None,
         **({"reading_guide": reading_guide} if reading_guide else {}),
@@ -327,10 +381,14 @@ def build_guide_context(
 
 def rule_guidance(area: Area, text: str, context: dict) -> GuideDraft:
     """显式规则模式，不模拟模型，不编造检索结果。"""
+    if context.get("full_reading"):
+        return GuideDraft(reply="当前模型未启用，全文未送入模型。仍可在右侧查看原件。")
     if context.get("plan_generation"):
         from core.workspace.plans import rule_plan
 
         return rule_plan(context)
+    if context.get("reading_selection", {}).get("comparison"):
+        return GuideDraft(reply="当前模型未启用。可展开「本轮论文依据」核对两篇选段，本轮未生成论文比较判断。")
     advice = {
         "overview": "先记录研究目标、已有基础、设备与时间。范围过大时，先选择一个可检验的问题；需要资料的判断留待真实检索。",
         "literature": "先说明这次阅读是了解方向、寻找基线还是理解方法。按 Why、What、How、结果、局限和与本研究的关系摘记，并定位原文。",
@@ -442,16 +500,25 @@ def generate_guidance(
         from core.workspace.reading_session import passage_prompt
 
         return passage_prompt(registry, context["passage"])
+    if context.get("full_reading"):
+        from core.workspace.full_paper import full_reading_guidance
+
+        return full_reading_guidance(registry, text, context)
 
     plan = context.get("plan_generation", {}).get("allowed")
     reading = context.get("reading_selection", {})
+    comparison = bool(reading.get("comparison") and not plan)
+    if comparison and context.get("_comparison_pdfs"):
+        from core.workspace.paper_comparison import full_comparison_guidance
+
+        return full_comparison_guidance(registry, text, context)
     intent, _, _, table_refs, section_refs = reading_query(text, reading_purpose)
     intent = reading.get("intent", intent)
-    focused = bool(reading.get("active") and not plan and not gap_requested(text)
+    focused = bool(reading.get("active") and not plan and not comparison and not gap_requested(text)
                    and (reading.get("single_paper") or context.get("reading_guide")
                         or intent in ("method", "experiments", "limitations", "definition")))
     context["focused_reading"] = focused
-    prompt_context = {k:v for k,v in context.items() if k not in ("_delivered_context", "evidence_scope")}
+    prompt_context = {k:v for k,v in context.items() if k not in ("_delivered_context", "evidence_scope", "_comparison_pdfs")}
     if plan:
         from core.workspace.plan_generation import revision_for_model
         # Avoid sending an old plan three times (records, suggestions, revision
@@ -485,7 +552,7 @@ def generate_guidance(
                 "notice": "只使用提供的摘要/片段；不包含其他会话草案或历史实验/写作材料",
             },
         )
-    elif focused or reading.get("single_paper"):
+    elif comparison or focused or reading.get("single_paper"):
         # An explicit paper-only turn must not see other papers via summaries,
         # older answers, or project inventories.
         keep = ("topic","area","brief","project_background","domain","domain_label",
@@ -539,6 +606,9 @@ def generate_guidance(
         )
     )
     output_schema = DirectPaperWireDraft if focused else GuideWireDraft
+    if comparison:
+        system = COMPARISON_INSTRUCTIONS
+        output_schema = PaperComparisonDraft
     candidate = bool(context.get("reading_candidate"))
     simple = SIMPLE_READING and focused and intent != "experiments"
     if simple:
@@ -609,6 +679,8 @@ def generate_guidance(
         max_tokens_override=budget,
         automatic_retry=False,
     )
+    if comparison:
+        return comparison_guidance(output, delivered["papers"])
     if simple:
         return validate_simple_reading(output)
     if aspect_method:

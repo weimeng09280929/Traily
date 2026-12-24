@@ -1,0 +1,116 @@
+[
+  {
+    "system": "JCR_JIF",
+    "year": 2021,
+    "version": "2021-fixture",
+    "channel_id": "tdsc",
+    "name": "IEEE Transactions on Dependable and Secure Computing",
+    "issns": [
+      "1545-5971"
+    ],
+    "source_id": null,
+    "aliases": [],
+    "subject": "COMPUTER SCIENCE, INFORMATION SYSTEMS",
+    "subject_level": "jif_category",
+    "quartile": 2,
+    "indexed": null,
+    "source_url": "https://example.org/isolated-fixture",
+    "source_name": "隔离合成测试数据",
+    "license_note": "仅隔离测试，无真实分区含义"
+  },
+  {
+    "system": "JCR_JIF",
+    "year": 2021,
+    "version": "2021-fixture",
+    "channel_id": "tdsc",
+    "name": "IEEE Transactions on Dependable and Secure Computing",
+    "issns": [
+      "1545-5971"
+    ],
+    "source_id": null,
+    "aliases": [],
+    "subject": "COMPUTER SCIENCE, SOFTWARE ENGINEERING",
+    "subject_level": "jif_category",
+    "quartile": 3,
+    "indexed": null,
+    "source_url": "https://example.org/isolated-fixture",
+    "source_name": "隔离合成测试数据",
+    "license_note": "仅隔离测试，无真实分区含义"
+  },
+  {
+    "system": "JCR_JIF",
+    "year": 2022,
+    "version": "2022-fixture",
+    "channel_id": "tdsc",
+    "name": "IEEE Transactions on Dependable and Secure Computing",
+    "issns": [
+      "1545-5971"
+    ],
+    "source_id": null,
+    "aliases": [],
+    "subject": "COMPUTER SCIENCE, INFORMATION SYSTEMS",
+    "subject_level": "jif_category",
+    "quartile": 1,
+    "indexed": null,
+    "source_url": "https://example.org/isolated-fixture",
+    "source_name": "隔离合成测试数据",
+    "license_note": "仅隔离测试，无真实分区含义"
+  },
+  {
+    "system": "SCIE",
+    "year": 2021,
+    "version": "2021-fixture",
+    "channel_id": "tdsc",
+    "name": "IEEE Transactions on Dependable and Secure Computing",
+    "issns": [
+      "1545-5971"
+    ],
+    "source_id": null,
+    "aliases": [],
+    "subject": "SCIE",
+    "subject_level": "coverage",
+    "quartile": null,
+    "indexed": null,
+    "source_url": "https://example.org/isolated-fixture",
+    "source_name": "隔离合成测试数据",
+    "license_note": "仅隔离测试，无真实分区含义"
+  },
+  {
+    "system": "CAS",
+    "year": 2021,
+    "version": "2021-fixture",
+    "channel_id": "tdsc",
+    "name": "IEEE Transactions on Dependable and Secure Computing",
+    "issns": [
+      "1545-5971"
+    ],
+    "source_id": null,
+    "aliases": [],
+    "subject": "计算机科学",
+    "subject_level": "major",
+    "quartile": 2,
+    "indexed": null,
+    "source_url": "https://example.org/isolated-fixture",
+    "source_name": "隔离合成测试数据",
+    "license_note": "仅隔离测试，无真实分区含义"
+  },
+  {
+    "system": "CAS",
+    "year": 2021,
+    "version": "2021-fixture",
+    "channel_id": "tdsc",
+    "name": "IEEE Transactions on Dependable and Secure Computing",
+    "issns": [
+      "1545-5971"
+    ],
+    "source_id": null,
+    "aliases": [],
+    "subject": "计算机：信息系统",
+    "subject_level": "minor",
+    "quartile": 3,
+    "indexed": null,
+    "source_url": "https://example.org/isolated-fixture",
+    "source_name": "隔离合成测试数据",
+    "license_note": "仅隔离测试，无真实分区含义"
+  }
+]

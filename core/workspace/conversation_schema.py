@@ -7,6 +7,7 @@ from pydantic import Field, field_validator
 from core.workspace.schema import Contract, Area
 from core.workspace.plan_schema import PlanRequest
 from core.workspace.reading_session import PassageRequest, ReadingGuide
+from core.workspace.full_paper import FullReadingRequest
 
 GuidanceMode = Literal["beginner", "direct", "case"]
 EntryStage = Literal["orientation", "literature", "question", "design"]
@@ -48,6 +49,23 @@ class ConversationPatch(Contract):
         return value
 
 
+class DirectionSourceReference(Contract):
+    message_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    candidate_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,79}$")
+    view: Literal["paper", "figure", "team", "challenge"]
+
+
+class AuthorSelection(Contract):
+    message_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    candidate_id: str = Field(pattern=r"^[a-f0-9]{24}$")
+    author_index: int = Field(ge=0, strict=True)
+
+
+class CatalogSelection(Contract):
+    message_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    question_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,79}$")
+
+
 class ConversationSend(Contract):
     wait_for_completion: bool = True  # Transport preference, excluded from request identity.
     request_id: str = Field(
@@ -60,6 +78,11 @@ class ConversationSend(Contract):
     selected_paper_ids: list[str] = Field(default_factory=list, max_length=3)
     plan_request: PlanRequest | None = None
     reading_guide: ReadingGuide | None = None
+    full_reading: FullReadingRequest | None = None
+    direction_reference: str | None = Field(default=None, pattern=r"^[a-f0-9]{24}$")
+    direction_source: DirectionSourceReference | None = None
+    catalog_selection: CatalogSelection | None = None
+    author_selection: AuthorSelection | None = None
     passage: PassageRequest | None = None
     recovery_of: str | None = Field(default=None, max_length=128)  # Server-created round only.
     reading_purpose: Literal[

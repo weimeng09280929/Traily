@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traily 研迹</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/assets/research-midnight-32.png?v=2">
+<link rel="icon" type="image/svg+xml" sizes="any" href="/static/assets/research-midnight.svg?v=2">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/assets/research-midnight-180.png?v=2">
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --ok: #3fb950;
+    --err: #f85149;
+    --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 0%, #1c2430 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 15px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 24px;
+  }
+  .card {
+    width: min(460px, 100%); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 28px 26px; text-align: center;
+  }
+  .icon { font-size: 34px; line-height: 1; margin-bottom: 14px; }
+  h1 { font-size: 18px; margin: 0 0 10px; font-weight: 600; }
+  p { margin: 0 0 8px; color: var(--muted); font-size: 14px; }
+  .status { margin: 18px 0 4px; font-size: 14px; }
+  .status.is-ok { color: var(--ok); }
+  .status.is-err { color: var(--err); }
+  .status.is-busy { color: var(--accent); }
+  .actions { margin-top: 20px; display: flex; gap: 10px; justify-content: center; }
+  a.btn, button.btn {
+    display: inline-block; padding: 9px 18px; border-radius: 8px;
+    border: 1px solid var(--border); background: #21262d; color: var(--text);
+    font-size: 14px; text-decoration: none; cursor: pointer;
+  }
+  a.btn:hover, button.btn:hover { border-color: var(--accent); }
+  .btn.primary { background: #238636; border-color: #2ea043; }
+  .detail {
+    margin-top: 14px; font-size: 12px; color: #6e7681;
+    word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="icon" id="icon">🔐</div>
+  <h1>TokenDance 授权</h1>
+  <p>正在把授权码换成密钥并保存到服务端。<br>你的密钥不会返回浏览器，也不会写进日志。</p>
+  <div class="status is-busy" id="status">正在处理…</div>
+  <div class="actions" id="actions" hidden></div>
+  <div class="detail" id="detail"></div>
+</div>
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const statusEl = document.getElementById('status');
+  const iconEl = document.getElementById('icon');
+  const actionsEl = document.getElementById('actions');
+  const detailEl = document.getElementById('detail');
+
+  function showAction(label, href, primary) {
+    const node = document.createElement(href ? 'a' : 'button');
+    node.className = 'btn' + (primary ? ' primary' : '');
+    node.textContent = label;
+    if (href) node.href = href;
+    else node.onclick = () => window.close();
+    actionsEl.append(node);
+    actionsEl.hidden = false;
+  }
+
+  function fail(message, hint) {
+    iconEl.textContent = '⚠️';
+    statusEl.className = 'status is-err';
+    statusEl.textContent = message;
+    if (hint) detailEl.textContent = hint;
+    showAction('返回系统', '/workspace', true);
+  }
+
+  // 用户在授权页点了拒绝。这不是错误，只是没授权，措辞别吓人。
+  if (params.get('error') === 'access_denied') {
+    fail('你取消了授权', '没有做任何改动，可以随时重新授权。');
+    return;
+  }
+  if (params.get('error')) {
+    fail('授权失败：' + params.get('error'));
+    return;
+  }
+
+  const code = params.get('code') || '';
+  const state = params.get('state') || params.get('sra_state') || '';
+  if (!code) {
+    fail('回调里缺少授权码', '请从系统里重新点击「用 TokenDance 授权」。');
+    return;
+  }
+  if (!state) {
+    fail('回调里缺少 state，无法匹配授权会话', '请重新发起授权。');
+    return;
+  }
+
+  // 交换必须带 CSRF 头：这个端点会写入密钥，属于有副作用的 POST。
+  // 中间件对所有非公开写请求都校验 X-SRA-CSRF，缺了会直接 403。
+  (async () => {
+    let csrf = '';
+    try {
+      const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      if (me.ok) {
+        const data = await me.json();
+        csrf = data.csrf_token || '';
+      }
+    } catch (_) { /* 拿不到就让下面的请求自己报错 */ }
+
+    try {
+      const resp = await fetch('/api/credits/oauth/exchange', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: Object.assign({ 'Content-Type': 'application/json' },
+                               csrf ? { 'X-SRA-CSRF': csrf } : {}),
+        body: JSON.stringify({ code, state }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        fail(data.detail || '换取密钥失败（HTTP ' + resp.status + '）',
+             '授权码有效期 10 分钟且只能使用一次。');
+        return;
+      }
+      iconEl.textContent = '✅';
+      statusEl.className = 'status is-ok';
+      statusEl.textContent = '授权成功，已接入 ' + (data.masked || '你的密钥');
+      detailEl.textContent = '之后的调用会走你自己的 TokenDance 账户，不再消耗本站科研点。';
+      showAction('返回系统', '/workspace', true);
+      // 回到系统后主界面据此自动打开科研点抽屉并提示已生效。
+      // 用 sessionStorage 而不是 URL 参数：状态标记不该进历史记录，也不该被分享出去。
+      try { sessionStorage.setItem('sra.oauth.done', '1'); } catch (_) {}
+      // 两秒后自动跳回去，省掉用户再点一次
+      setTimeout(() => { location.href = '/workspace'; }, 2000);
+    } catch (error) {
+      fail('网络错误，无法完成授权', String(error && error.message || error));
+    }
+  })();
+})();
+</script>
+</body>
+</html>

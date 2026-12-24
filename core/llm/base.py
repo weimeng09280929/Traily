@@ -46,6 +46,19 @@ class LLMError(Exception):
     """LLM 调用错误。"""
 
 
+class LLMGatewayError(LLMError):
+    """网关明确告知了失败原因（余额不足 / 密钥失效 / 周期额度用尽）。
+
+    和普通 ``LLMError`` 的区别在于**出路不同**：普通错误重试有可能成功，
+    这个错误必须让用户做点什么（充值 / 重新授权 / 等额度重置）才有意义。
+    上层据此给出可照做的提示，而不是"请稍后重试"。
+    """
+
+    def __init__(self, message: str, recovery_action: str | None = None):
+        super().__init__(message)
+        self.recovery_action = recovery_action
+
+
 class LLMStructureError(LLMError):
     """Bounded field paths/types only; never retain raw model text or values."""
     def __init__(self, message, issues):

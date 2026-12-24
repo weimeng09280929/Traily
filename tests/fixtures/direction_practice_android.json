@@ -1,0 +1,18 @@
+{
+  "id":"android-release-comparison",
+  "version":"fixture-1",
+  "question_ids":["android-permission-evolution"],
+  "topics":[],
+  "title":"同一个 Android 应用的两版权限清单",
+  "notice":"本地测试材料 · 两段版本清单均为合成示例。",
+  "boundary":"比较只覆盖这两段测试清单，实际权限使用情况需要其他证据。",
+  "reading":{"title":"如何阅读测试清单","credit":"本地测试材料","location":"练习说明","description":"对照两版权限名称。","prompt":"逐行记录新增和移除。","excerpt":"Compare the declared permission names.","action":"读测试清单说明"},
+  "materials":[
+    {"id":"release-a","name":"示例应用 v1","credit":"本地测试材料","version":"v1","checked":"2026-12-12","location":"示例 Manifest · 第 1 行","excerpt":"<uses-permission android:name=\"android.permission.INTERNET\" />"},
+    {"id":"release-b","name":"示例应用 v2","credit":"本地测试材料","version":"v2","checked":"2026-12-12","location":"示例 Manifest · 第 1 行","excerpt":"<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />"}
+  ],
+  "fields":[{"id":"added","label":"新增权限"},{"id":"removed","label":"移除权限"},{"id":"location","label":"依据位置"},{"id":"uncertain","label":"尚不确定的变化"}],
+  "observation_hint":"写下一个变化与依据。",
+  "scope_hint":"例如：网络权限",
+  "candidate":{"title":"开源应用的版本更新如何改变默认权限清单？","object":"开源 Android 应用","materials":"两个公开发行版本","method":"逐行比较权限声明","output":"版本对照表","unknowns":"权限实际使用情况"}
+}

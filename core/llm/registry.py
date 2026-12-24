@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import json
 import os
+from contextvars import ContextVar
 from typing import Any, Optional, Type, TypeVar
 
 from pydantic import BaseModel
@@ -37,6 +38,17 @@ from core.invocation_audit import audited_model, span
 T = TypeVar("T", bound=BaseModel)
 
 logger = logging.getLogger(__name__)
+
+# 请求级的模型覆盖。
+#
+# 为什么用 ContextVar 而不是往每个函数签名上加参数：「用户在界面上选了某个模型」
+# 这件事要穿过 conversation -> generator -> guide -> registry 四层调用，
+# 中间几层与「用哪个模型」毫无关系，逐层加参数只会把接口污染一遍。
+# ContextVar 随协程/线程自动隔离，一次请求设一次、结束即失效，
+# 不会串到并发中的另一个请求上。
+#
+# 空字符串表示「没选，按 tasks.yaml 的路由走」——与改造前完全一致。
+REQUEST_MODEL: ContextVar[str] = ContextVar("sra_request_model", default="")
 
 
 class LLMRegistry:
@@ -163,6 +175,30 @@ class LLMRegistry:
                 provider_name="siliconflow",
             )
 
+        # TokenDance 聚合网关（OpenAI 兼容协议，一家网关后面挂着几十个模型）
+        #
+        # 关键点：这里**同时**注册成 "tokendance" 和 "deepseek" 两个名字。
+        # tasks.yaml 里 36 个任务历史上全部路由到 provider=deepseek，而 TokenDance
+        # 提供的就是同一批 DeepSeek 模型编号；只注册 "tokendance" 会让所有
+        # 任务路由在 `_get_provider` 处报「Provider deepseek 未注册」。
+        # 显式配了 DEEPSEEK_API_KEY 时不覆盖，保留直连官方的能力。
+        tokendance_key = os.environ.get(config.llm.tokendance_api_key_env)
+        tokendance_url = (
+            os.environ.get(config.llm.tokendance_base_url_env)
+            or config.llm.tokendance_base_url_default
+        )
+        if tokendance_key:
+            tokendance_provider = _OAIProvider(
+                api_key=tokendance_key,
+                base_url=tokendance_url,
+                timeout=config.llm.default_timeout_seconds,
+                max_retries=config.llm.max_retries,
+                provider_name="tokendance",
+            )
+            providers["tokendance"] = tokendance_provider
+            if not os.environ.get(config.llm.deepseek_api_key_env):
+                providers["deepseek"] = tokendance_provider
+
         return cls(router=router, providers=providers)
 
     # ===== 统一调用接口 =====
@@ -176,6 +212,10 @@ class LLMRegistry:
         system: Optional[str] = None,
         temperature_override: Optional[float] = None,
         max_tokens_override: Optional[int] = None,
+        model_override: Optional[str] = None,
+        provider_override: Optional[str] = None,
+        gateway_hints: Any = None,
+        fallback_models: Optional[list[str]] = None,
     ) -> LLMResponse:
         """按 task_type 调用 LLM 补全/对话。
 
@@ -183,9 +223,24 @@ class LLMRegistry:
         reasoning token 也计入 max_tokens 预算——长 prompt 下推理会耗光全部
         预算（finish_reason=length 且 content 为空）。检测到该情况时自动
         放大 max_tokens 重试一次。
+
+        ``model_override`` / ``provider_override`` 用于「用户在界面上自己选模型」
+        的场景：此时不再按 tasks.yaml 的路由走，但仍复用同一套 provider 池与
+        重试逻辑。默认留空，行为与原来完全一致。
+
+        ``gateway_hints`` / ``fallback_models`` 是 TokenDance 网关的扩展能力
+        （会话粘滞、模型降级）。两者默认都是 None，此时请求体与改造前完全一致。
         """
         cfg = self._router.get(task_type)
-        provider = self._get_provider(cfg.provider)
+        provider = self._get_provider(provider_override or cfg.provider)
+        # 显式传入的 model_override 优先，其次是本次请求的全局选择，最后才是路由默认值。
+        model_name = model_override or REQUEST_MODEL.get() or cfg.model
+
+        # 只在真的要用时才组装 extra：绝大多数调用（后台 pipeline）不该被
+        # 多带一段它们不认识的字段，出问题时排查面会变大。
+        if gateway_hints is not None and fallback_models:
+            gateway_hints.fallback_models = list(fallback_models)
+        extra = {"gateway": gateway_hints} if gateway_hints is not None else {}
 
         def _build_request(max_tokens: int) -> LLMRequest:
             return LLMRequest(
@@ -194,10 +249,11 @@ class LLMRegistry:
                 system=system,
                 temperature=temperature_override if temperature_override is not None else cfg.temperature,
                 max_tokens=max_tokens,
+                extra=extra,
             )
 
         base_max_tokens = max_tokens_override or cfg.max_tokens
-        resp = provider.complete(_build_request(base_max_tokens), model=cfg.model)
+        resp = provider.complete(_build_request(base_max_tokens), model=model_name)
 
         raw = resp.raw or {}
         finish_reason = ((raw.get("choices") or [{}])[0]).get("finish_reason")
@@ -210,7 +266,7 @@ class LLMRegistry:
             if bumped <= base_max_tokens:
                 raise LLMTruncatedError("模型正文输出仍被截断，未采用不完整内容")
             logger.warning("complete(%s): 输出截断，预算 %d → %d，仅重试一次",task_type,base_max_tokens,bumped)
-            retry_resp = provider.complete(_build_request(bumped), model=cfg.model)
+            retry_resp = provider.complete(_build_request(bumped), model=model_name)
             retry_finish = (((retry_resp.raw or {}).get("choices") or [{}])[0]).get("finish_reason")
             if retry_finish == "length":
                 raise LLMTruncatedError("模型正文输出重试后仍被截断，未采用不完整内容")
@@ -236,6 +292,9 @@ class LLMRegistry:
         """
         cfg = self._router.get(task_type)
         provider = self._get_provider(cfg.provider)
+        # 结构化输出对模型能力要求最高：用户在界面上随手选的一个快模型
+        # 未必能吐出符合 schema 的 JSON，所以先按用户选择跑。
+        chosen_model = REQUEST_MODEL.get() or cfg.model
         token_budget = cfg.max_tokens if max_tokens_override is None else max_tokens_override
         if not 256 <= token_budget <= 32768:
             raise ValueError("结构化输出预算须在256到32768之间")
@@ -249,7 +308,7 @@ class LLMRegistry:
             automatic_retry=automatic_retry,
         )
         try:
-            result = provider.structured_output(request, model=cfg.model)
+            result = provider.structured_output(request, model=chosen_model)
             return self._coerce(result, output_schema)
         except LLMError as e:
             from core.llm.base import LLMTruncatedError
@@ -317,7 +376,7 @@ class LLMRegistry:
                     max_tokens=token_budget,
                 )
             with span("phase", "model", "model_repair:invalid_structure"):
-                result = provider.structured_output(request, model=cfg.model)
+                result = provider.structured_output(request, model=chosen_model)
             return self._coerce(result, output_schema)
 
     @staticmethod

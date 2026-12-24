@@ -155,8 +155,12 @@ def test_reading_scope_does_not_invent_abstract_or_content(reading,pid,origin,av
 def test_empty_parse_and_no_match_are_distinct(reading):
     s=reading
     response=upload_pdf(s,[""],"empty-pdf")
-    assert response.status_code==422 and "未入库" in response.json()["detail"]
-    assert len(list((s["api"]._CONFIG.paths.project_dir(s["pid"])/"uploads").glob("*.pdf")))==1
+    assert response.status_code==200 and response.json()["parse_mode"]=="unreadable"
+    assert "原 PDF 已保存" in response.json()["parse_error"]
+    blank_id=response.json()["paper_id"]
+    assert not s["store"].get_paper_chunks(blank_id)
+    assert s["a"].get(f'/api/projects/{s["pid"]}/papers/{blank_id}/pdf').status_code==200
+    assert len(list((s["api"]._CONFIG.paths.project_dir(s["pid"])/"uploads").glob("*.pdf")))==2
     cid=create(s)
     answer=expect(send(s,cid,"请解释这篇论文中的“ZirconNet”是什么意思。",selected_paper_ids=[s["pdf"]]))
     paper=answer["messages"][-1]["reading_materials"][0]

@@ -989,6 +989,204 @@ class ConversationService:
             ):
                 raise WorkspaceError("建议的依赖记录需要重新核对")
 
+    def _direction_messages(self, cid, *, candidate_id=None, message_id=None):
+        from core.workspace.conversation_moves import history
+
+        with self._connection() as conn:
+            if not self._has_tables(conn):
+                return []
+            moves = history(conn, cid)
+            historical = moves[-1]["message_origins"] if moves else {}
+            sql = """SELECT m.message_id,m.data FROM sra_chat_messages m
+                     WHERE m.conversation_id=? AND m.project_id=?
+                     AND json_array_length(m.data,'$.direction_discovery.candidates') > 0"""
+            args = [cid, self.project_id]
+            if message_id:
+                sql += " AND m.message_id=?"
+                args.append(message_id)
+            if candidate_id:
+                sql += """ AND EXISTS (SELECT 1 FROM json_each(m.data,'$.direction_discovery.candidates') c
+                                       WHERE json_extract(c.value,'$.id')=?)"""
+                args.append(candidate_id)
+            for row in conn.execute(sql + " ORDER BY m.seq DESC", args):
+                if row["message_id"] not in historical:
+                    return json.loads(row["data"])["direction_discovery"]["candidates"]
+            return []
+
+    def _direction_context(self, cid, request, topic, area, basis):
+        from core.workspace.direction_discovery import INTRO, _explicit_subject, intent, selected_topic, topics_from
+        from core.workspace.direction_figures import FIGURE_QUESTION, figure_discussion
+        from core.workspace.guidance_policy import turn_preferences
+        from core.workspace.major_catalog import MAJOR_STATEMENT, major_for, question_from
+
+        if (area != "overview" or request.plan_request or request.reading_guide or request.full_reading
+                or request.selected_item_id or request.selected_paper_ids):
+            if request.catalog_selection:
+                raise WorkspaceError("请从选题探索中的专业目录查找这个问题。")
+            return None
+        prefs = turn_preferences(request.content)
+        if prefs["paused"]:
+            return None
+        kind = intent(request.content)
+        if kind == "blocked":
+            return {"intent": kind}
+        reference = request.direction_source
+        explicit = _explicit_subject(request.content)
+        major = major_for(request.content)
+        professional = MAJOR_STATEMENT.search(request.content)
+        if reference and not (explicit or major or professional or request.catalog_selection) and kind != "search":
+            if reference.view in ("team", "challenge") or (
+                reference.view == "paper" and kind is None and not FIGURE_QUESTION.search(request.content)
+                and re.search(r"这篇|这项研究|刚才的论文|为什么相关", request.content)
+            ):
+                return self._discuss_direction_source(cid, reference)
+        if kind is None and reference and not request.catalog_selection and (
+            FIGURE_QUESTION.search(request.content) or (reference.view == "figure" and not (explicit or major or professional))
+        ):
+            candidates = self._direction_messages(cid, candidate_id=reference.candidate_id,
+                                                  message_id=reference.message_id)
+            candidate = next((c for c in candidates if c["id"] == reference.candidate_id), None)
+            return figure_discussion(candidate, reference, request.content)
+        if prefs["explain_only"]:
+            return None
+        if kind == "follow":
+            candidates = self._direction_messages(cid)
+            if not candidates:
+                return None
+            named = next((candidate for candidate in candidates if candidate["name"] in request.content), None)
+            ordinal = re.search(r"第([一二三123])(?:个|条)", request.content)
+            if ordinal:
+                number = "一二三123".index(ordinal[1]) % 3
+                if number < len(candidates):
+                    named = candidates[number]
+            reference = self._direction_messages(cid, candidate_id=request.direction_reference) if request.direction_reference else []
+            chosen = named or next((c for c in reference if c["id"] == request.direction_reference), None)
+            if not chosen and len(candidates) == 1 and not request.direction_reference:
+                chosen = candidates[0]
+            return {"intent": kind, "candidates": [chosen] if chosen else candidates, "chosen": bool(chosen)}
+        if not request.catalog_selection and kind != "search" and (not prefs["allow_next_step"] or
+                not (major or professional or INTRO.search(request.content) or explicit)):
+            return None
+        statements = self._direction_user_statements(cid, request.request_id)
+        statements.append(request.content)
+        brief = basis["workspace"].brief.model_dump()
+        if request.catalog_selection:
+            selection = request.catalog_selection
+            catalog = self._direction_snapshot(cid, selection.message_id).get("catalog")
+            question = question_from(catalog, selection.question_id) if catalog else None
+            if not question:
+                raise ConversationNotFound("这个问题不属于当前对话的专业目录")
+            return {"intent": "search", "topics": [selected_topic(question)], "statements": statements,
+                    "brief": brief, "question": question, "selection": selection.model_dump()}
+        topics = topics_from(statements, topic, background=(brief["goal"], brief["background"]))
+        if kind is None and major and not any(_explicit_subject(text) for text in statements):
+            return {"intent": "offer", "topics": topics_from([request.content], ""), "statements": statements,
+                    "brief": brief, "catalog": major}
+        if kind is None and professional and not major and not explicit:
+            return {"intent": "unlisted_major"}
+        if not topics and kind != "search":
+            return None
+        return {"intent": kind or "offer", "topics": topics, "statements": statements, "brief": brief}
+
+    def _direction_user_statements(self, cid, request_id):
+        from core.workspace.conversation_moves import history
+
+        with self._connection() as conn:
+            if not self._has_tables(conn):
+                return ([m.content for m in self._workspace(conn).messages if m.role == "user"]
+                        if cid == self.legacy_id else [])
+            moves = history(conn, cid)
+            historical = moves[-1]["message_origins"] if moves else {}
+            rows = conn.execute(
+                """SELECT message_id, json_extract(data,'$.content') AS content FROM sra_chat_messages
+                   WHERE conversation_id=? AND project_id=? AND request_id IS NOT ?
+                   AND json_extract(data,'$.role')='user' ORDER BY seq""",
+                (cid, self.project_id, request_id),
+            )
+            return [row["content"] for row in rows if row["message_id"] not in historical]
+
+    def save_direction_paper(self, cid, message_id, candidate_id):
+        from core.workspace.direction_discovery import save_candidate
+
+        self.get(cid)
+        candidates = self._direction_messages(cid, candidate_id=candidate_id, message_id=message_id)
+        candidate = next((c for c in candidates if c["id"] == candidate_id), None)
+        if not candidate:
+            raise ConversationNotFound("这个方向的论文不属于当前对话消息")
+        return save_candidate(self.db_path, candidate)
+
+    def _direction_snapshot(self, cid, message_id):
+        from core.workspace.conversation_moves import history
+
+        with self._connection() as conn:
+            if self._has_tables(conn):
+                moves = history(conn, cid)
+                historical = moves[-1]["message_origins"] if moves else {}
+                row = conn.execute(
+                    """SELECT data FROM sra_chat_messages
+                       WHERE conversation_id=? AND project_id=? AND message_id=?""",
+                    (cid, self.project_id, message_id),
+                ).fetchone()
+                if row and message_id not in historical:
+                    return json.loads(row["data"]).get("direction_discovery") or {}
+        return {}
+
+    def _direction_challenge(self, cid, message_id, object_id):
+        snapshot = self._direction_snapshot(cid, message_id)
+        for matches in snapshot.get("official_challenges", {}).get("by_topic", {}).values():
+            for match in matches:
+                if match["id"] == object_id:
+                    return match
+        raise ConversationNotFound("该官方榜题不属于当前对话消息")
+
+    def _discuss_direction_source(self, cid, reference):
+        snapshot = self._direction_snapshot(cid, reference.message_id)
+        source = None
+        reply = "当前对话找不到这条来源。可以从推荐消息重新打开。"
+        if reference.view == "challenge":
+            try:
+                challenge = self._direction_challenge(cid, reference.message_id, reference.candidate_id)
+            except ConversationNotFound:
+                challenge = None
+            if challenge:
+                source = {"title": challenge["name"], "url": challenge["homepage"]}
+                reply = f"《{challenge['name']}》在推荐时标为「{challenge['event_status']}」。{challenge['reason']}"
+                if challenge.get("registration_label"):
+                    reply += challenge["registration_label"] + "。"
+                elif challenge.get("deadline"):
+                    reply += f"公告所列报名截止为 {challenge['deadline']} 前。"
+        elif reference.view == "team":
+            team = next((t for t in snapshot.get("teams", []) + snapshot.get("reference_authors", [])
+                         if t["id"] == reference.candidate_id), None)
+            if team:
+                source = {"title": team["name"], "url": team["source_url"]}
+                reply = f"当前打开的是 {team['name']} 的公开资料。{team['reason']}"
+        else:
+            candidate = next((c for c in snapshot.get("candidates", []) if c["id"] == reference.candidate_id), None)
+            if candidate:
+                work = candidate["work"]
+                source = {"title": work["title"], "url": work["source_url"]}
+                reason = candidate.get("reason") or "可以从原文摘要核对研究对象和证据范围。"
+                reply = f"当前打开的是《{work['title']}》。{reason}"
+        return {"intent": "source_discussion", "reply": reply, "source": source}
+
+    def act_on_direction_challenge(self, cid, message_id, object_id, action):
+        self.get(cid)
+        challenge = self._direction_challenge(cid, message_id, object_id)
+        if action == "save":
+            from core.workspace.discovery import add_to_project
+            return add_to_project(self.db_path, challenge)
+        from core.workspace.official_challenges import refresh_challenge
+        from core.invocation_audit import AuditScope
+        from core.knowledge import KnowledgeStore
+        from core.resource_limits import RESOURCES
+
+        with RESOURCES.acquire(), AuditScope(
+            self.db_path, self.project_id, "challenge-refresh:" + uuid4().hex,
+            conversation_id=cid, limits={"source": 1, "model": 0},
+        ).activate():
+            return refresh_challenge(KnowledgeStore(self.db_path, initialize=False), object_id)
+
     def _discussion_context(self, cid, request, topic, area, meta, basis, legacy, search_available):
         from core.workspace.guide import READING_CANDIDATE, build_guide_context
         from core.workspace.guidance_policy import turn_preferences
@@ -1009,7 +1207,7 @@ class ConversationService:
         followup = None
         sources = latest.get("reading_materials") or []
         prior_guide = latest.get("reading_guide")
-        can_continue = (not reading_guide and continuation and not request.plan_request and not request.selected_item_id
+        can_continue = (not reading_guide and not request.full_reading and continuation and not request.plan_request and not request.selected_item_id
                 and not re.search(r"《|\b10\.\d{4,9}/|只看|只读|换(?:一篇|成|到|读|看)|改(?:读|看)|\bswitch\b", request.content, re.I)
                 and not _named_papers(self.shared.store.list_papers(), request.content))
         if can_continue and READING_CANDIDATE:
@@ -1074,14 +1272,21 @@ class ConversationService:
             topic,
             area,
             request.selected_item_id,
-            request.selected_paper_ids,
+            [] if request.full_reading else request.selected_paper_ids,
             legacy_notes=self.shared.store.get_kv("user.notes") or [],
             history=history,
-            text=request.content,
+            text="" if request.full_reading else request.content,
             reading_purpose=request.reading_purpose,
             reading_guide=reading_guide,
             reading_followup=followup,
         )
+        if request.full_reading:
+            from core.workspace.full_paper import full_paper
+
+            context["full_reading"] = full_paper(self.shared.store, request.full_reading)
+            context["reading_selection"] = {"active":True,"single_paper":True,
+                                            "paper_ids":[request.full_reading.paper_id]}
+            context["papers"] = []
         context["conversation"] = {
             k: meta[k]
             for k in (
@@ -1144,7 +1349,7 @@ class ConversationService:
         context["research_route"] = {k:v for k,v in build_research_route(context, request.content).items()
                                      if k not in ("steps", "next_step")}  # UI labels aren't model evidence.
         context["saved_reading"] = saved_reading_context(self, context["research_route"]["readable_paper_ids"])
-        context["research_search_available"] = search_available and not legacy and not reading_guide
+        context["research_search_available"] = search_available and not legacy and not reading_guide and not request.full_reading
         from core.workspace.plans import (
             requested,
             build_plan_context,
@@ -1152,7 +1357,7 @@ class ConversationService:
             rule_plan,
         )
 
-        plan_request = None if reading_guide else requested(request.content, request.plan_request)
+        plan_request = None if reading_guide or request.full_reading else requested(request.content, request.plan_request)
         if plan_request is not None:
             revises = plan_request.revises_suggestion_id
             source = next((s for s in eligible if s["suggestion_id"] == revises and s["kind"] == "plan"), None)
@@ -1190,7 +1395,7 @@ class ConversationService:
         context_started = time.monotonic()
 
         if teaching_identity(self):
-            if request.passage or request.reading_guide:
+            if request.passage or request.reading_guide or request.full_reading:
                 raise WorkspaceError("教学案例暂未开放论文伴读与选段处理。")
             return TeachingService(self).free(cid, request)
         if request.passage and (
@@ -1201,6 +1406,10 @@ class ConversationService:
             raise WorkspaceError("选段请求与原文位置或操作身份不一致。")
         if request.reading_guide and (legacy or request.plan_request or request.selected_item_id):
             raise WorkspaceError("伴读只讨论所选论文，请单独提交其他研究操作。")
+        if request.full_reading and (legacy or request.passage or request.reading_guide
+                                     or request.plan_request or request.selected_item_id
+                                     or set(request.selected_paper_ids) - {request.full_reading.paper_id}):
+            raise WorkspaceError("全文阅读只接受一份已打开原件，请单独提交其他操作。")
         meta = (
             self._default(self.shared.load(include_chat=False))
             if legacy
@@ -1215,9 +1424,13 @@ class ConversationService:
         body = request.model_dump(exclude={"request_id", "expected_revision", "wait_for_completion"})
         if body.get("plan_request") is None:
             body.pop("plan_request", None)  # Preserve pre-step-6 request hashes.
-        for key in ("reading_guide", "passage"):
+        for key in ("reading_guide", "passage", "full_reading", "direction_reference", "direction_source", "catalog_selection", "author_selection"):
             if body.get(key) is None:
                 body.pop(key, None)
+        if request.author_selection and any((legacy, request.direction_reference, request.passage, request.reading_guide, request.full_reading,
+                                             request.catalog_selection, request.direction_source, request.plan_request,
+                                             request.selected_item_id, request.selected_paper_ids)):
+            raise WorkspaceError("请在原论文的作者栏中单独查找作品。")
         if body.get("recovery_of") is None:
             body.pop("recovery_of", None)  # Preserve pre-recovery request hashes.
         elif not (recovery or retry):
@@ -1243,7 +1456,7 @@ class ConversationService:
                 raise RevisionConflict("原请求不允许开启新一轮；请核对上层预算与原请求状态")
         from core.workspace.research_coach import STEP_AREAS
         area = request.area or STEP_AREAS.get(meta.get("discussion_step")) or STAGE_AREAS[meta["entry_stage"]]
-        if request.passage or request.reading_guide:
+        if request.passage or request.reading_guide or request.full_reading:
             area = "literature"
         if area == "writing":
             raise WorkspaceError(NOTICE)
@@ -1261,7 +1474,16 @@ class ConversationService:
             snapshot = saved["source"] if saved else resolve_passage(self, cid, request.passage)
             context = {"passage": snapshot}
         else:
-            context = self._discussion_context(cid, request, topic, area, meta, basis, legacy, search_available)
+            if request.author_selection:
+                from core.workspace.direction_discovery import author_context
+                ref = request.author_selection
+                direction = author_context(self._direction_snapshot(cid, ref.message_id), ref)
+                if not direction:
+                    raise ConversationNotFound("找不到当前会话的论文或该署名。")
+            else:
+                direction = None if legacy else self._direction_context(cid, request, topic, area, basis)
+            context = ({"direction": direction} if direction else
+                       self._discussion_context(cid, request, topic, area, meta, basis, legacy, search_available))
         # Serialize the short claim transaction before trying the nonblocking OS
         # lock. A racing duplicate then sees the committed request, instead of a
         # transient 'lock held but request not inserted yet' gap.
@@ -1367,7 +1589,7 @@ class ConversationService:
                                 ).model_dump(mode="json"),
                                 request.request_id,
                             )
-                    if not request.passage:
+                    if "reading_selection" in context:
                         selection = context["reading_selection"]
                         if (context["reading_candidate"] and selection["intent"] == "method"
                                 and not context.get("plan_generation")):
@@ -1381,7 +1603,9 @@ class ConversationService:
             if not duplicate:
                 elapsed = time.monotonic()-context_started
                 args = (cid,request,topic,generate,token,basis,area,context,elapsed)
-                if not request.wait_for_completion and (request.passage or request.reading_guide or context.get("plan_generation",{}).get("allowed")):
+                if not request.wait_for_completion and (request.passage or request.reading_guide or request.full_reading
+                        or context.get("direction", {}).get("intent") in ("search", "author")
+                        or context.get("plan_generation",{}).get("allowed")):
                     # Transfer the EXISTING OS lease, never leave a queued gap.
                     # No new queue, database or generation state machine.
                     lease = ownership.pop_all()
@@ -1434,6 +1658,66 @@ class ConversationService:
             with scope.activate():
                 ticket = scope.begin("phase",phase_kind,"context",elapsed_before_start=context_elapsed)
                 scope.finish(ticket)
+                if "direction" in context:
+                    from core.workspace.direction_discovery import _advice, deliver
+                    with scope.span("phase", "direction_discovery", "discovery"):
+                        reply, snapshot = deliver(context["direction"])
+                    direction = context["direction"]
+                    if direction["intent"] == "author":
+                        from core.workspace.direction_sources import freeze_recommendations
+                        freeze_recommendations(self, snapshot)
+                        self._publish_direction(cid, request.request_id, token, area, reply, snapshot, final=True)
+                        return
+                    if direction["intent"] == "search" and direction["topics"]:
+                        from dataclasses import replace
+                        from core.knowledge import KnowledgeStore
+                        from core.workspace.major_catalog import teams_for
+                        from core.workspace.official_challenges import find_official_challenges
+                        from core.workspace.direction_practice import practice_for
+                        from core.workspace.direction_sources import freeze_recommendations
+
+                        question = direction.get("question")
+                        freeze_recommendations(self, snapshot)
+                        practice = practice_for(question, direction["topics"])
+                        if practice:
+                            snapshot["practice"] = practice
+                        if question:
+                            snapshot["selected_question"] = {
+                                **question, "selection": direction["selection"],
+                                "advice": _advice(direction["topics"][0], direction["statements"], direction["brief"]),
+                            }
+                        sources = teams_for(
+                            question["id"] if question else next(iter(practice["question_ids"]), None) if practice else None,
+                            snapshot["candidates"], direction["topics"],
+                        )
+                        snapshot["teams"] = [t for t in sources if not t.get("is_person")]
+                        snapshot["reference_authors"] = [t for t in sources if t.get("is_person")]
+                        snapshot["official_challenges"] = {"status": "pending", "by_topic": {}}
+                        self._publish_direction(cid, request.request_id, token, area, reply, snapshot, final=False)
+                        with scope.span("phase", "direction_discovery", "official_challenges"):
+                            official = find_official_challenges(
+                                KnowledgeStore(self.db_path, initialize=False), direction["topics"],
+                            )
+                        snapshot["official_challenges"] = official
+                        snapshot["challenge_only"] = [
+                            {"name": t.name, "explanation": t.explanation,
+                             "advice": _advice(replace(t, starter=official["by_topic"][t.name][0]["starter"]),
+                                               direction["statements"], direction["brief"])}
+                            for t in direction["topics"] if t.name in official["by_topic"]
+                            and not any(c["name"] == t.name for c in snapshot["candidates"])
+                        ]
+                        if snapshot["challenge_only"] and not snapshot["candidates"]:
+                            reply = "找到了相关的官方榜题。论文检索本轮未取得可核对的结果。"
+                        elif snapshot["candidates"] and official["by_topic"]:
+                            matches = {c["id"]: c for group in official["by_topic"].values() for c in group}
+                            historical = all(c["event_status"].startswith("已截止") for c in matches.values())
+                            status = "已截止、可作选题参考的" if historical else "相关的"
+                            reply = f"找到 {len(snapshot['candidates'])} 篇相关论文，还有 {len(matches)} 道{status}官方榜题。"
+                        self._publish_direction(cid, request.request_id, token, area, reply, snapshot, final=True)
+                        return
+                    self._finish(cid, request.request_id, token, GuideDraft(reply=reply),
+                                 "rules", basis, area, {"direction_discovery": snapshot})
+                    return
                 if request.passage:
                     with self._connection() as conn:
                         if self._request(conn, cid, request.request_id)["status"] != "processing":
@@ -1541,6 +1825,33 @@ class ConversationService:
             (now(), cid, self.project_id),
         )
 
+    def _publish_direction(self, cid, rid, token, area, reply, snapshot, *, final):
+        # The existing request remains processing until the official lookup
+        # finishes. Both polls and refreshes see one stable assistant message.
+        mid = uuid5(NAMESPACE_URL, f"sra/direction/{self.project_id}/{cid}/{rid}").hex
+        with self._connection(True) as conn:
+            row = self._request(conn, cid, rid)
+            if not row or row["owner_token"] != token or row["status"] != "processing":
+                raise RevisionConflict("请求执行权已变化，未写入旧回复")
+            prior = conn.execute(
+                "SELECT data FROM sra_chat_messages WHERE project_id=? AND conversation_id=? AND request_id=? AND message_id=?",
+                (self.project_id, cid, rid, mid),
+            ).fetchone()
+            if prior:
+                data = json.loads(prior["data"])
+                data.update(content=reply, direction_discovery=snapshot)
+                conn.execute("UPDATE sra_chat_messages SET data=? WHERE message_id=?", (encode(data), mid))
+            else:
+                message = Message(message_id=mid, role="assistant", content=reply, area=area, mode="rules",
+                                  direction_discovery=snapshot)
+                self._insert_message(conn, cid, message.model_dump(mode="json"), rid)
+            if final:
+                conn.execute(
+                    "UPDATE sra_chat_requests SET status='completed',updated_at=? WHERE conversation_id=? AND request_id=?",
+                    (now(), cid, rid),
+                )
+            self._touch(conn, cid)
+
     def _finish_passage(self, cid, rid, token, result):
         with self._connection(True) as conn:
             changed = conn.execute(
@@ -1627,8 +1938,9 @@ class ConversationService:
                     and route.get("offer_search") and not stale and len(actions)<4):
                 actions.append(GuidanceAction(type="start_search",label="补充代表性文献（先确认范围）",topic=route["search_topic"][:200]))
             replies=draft.suggested_replies[:max(0,4-len(actions))]
+            selection = context.get("reading_selection", {})
             reading_materials = context.get("papers", []) if (
-                quotes or mode=="model" and context.get("reading_selection",{}).get("active")
+                quotes or selection.get("comparison") or mode=="model" and selection.get("active")
                 and not context.get("plan_generation")
             ) else []
             message = Message(
@@ -1648,6 +1960,7 @@ class ConversationService:
                 reading_guide={k: context["reading_guide"][k] for k in ("paper_id", "goal")}
                     if context.get("reading_guide") else None,
                 reading_question=context.get("reading_question") if len(reading_materials) == 1 else None,
+                direction_discovery=context.get("direction_discovery"),
                 questions=draft.questions,
                 suggestion_ids=ids,
                 suggested_replies=replies,

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import Field, field_validator
 
 from core.research_scope import PUBLIC_DOMAINS
+from core.workspace.major_catalog import major_openings
 from core.workspace.schema import Contract, now
 from core.workspace.start import ConversationStarter, StartConversation
 from core.workspace.conversations import ConversationNotFound, ConversationStorageError
@@ -35,11 +36,6 @@ class ReadingTargetCheck(Contract):
 def build_home_router(configuration, require_project, register_project, owner_id=None):
     router = APIRouter(prefix="/api", tags=["conversation-home"])
     config = lambda: configuration() if callable(configuration) else configuration
-    from web.teaching_case_api import build_teaching_router
-
-    teaching = build_teaching_router(configuration, require_project, register_project, owner_id=owner_id)
-    # Both routers already include /api: extend rather than add a second prefix.
-    router.routes.extend(teaching.routes)
 
     @router.get("/conversation-capabilities")
     def capabilities():
@@ -67,10 +63,9 @@ def build_home_router(configuration, require_project, register_project, owner_id
             "research_search": True,
             "automatic_search": False,
             "case_content": True,
-            "teaching_cases": True,
-            "teaching_experience": 1,
             "max_stage": "design",
             "domains": [{"value": k, "label": v} for k, v in PUBLIC_DOMAINS.items()],
+            "major_openings": major_openings(),
         }
 
     @router.post("/conversations/reading-target")

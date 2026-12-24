@@ -90,6 +90,17 @@ _PASSAGE_RATIO = re.compile(
 )
 _LAYOUT = re.compile(r"(?<=[A-Za-z])-[ \t]*\r?\n[ \t]*(?=[A-Za-z0-9])|\s+|.", re.S)
 _LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"})
+_COMPARISON_CUES = (
+    (r"\babstract\b", r"our (?:goal|contribution|aim)|we (?:present|propose|introduce)"),
+    (r"\b(?:labeled dataset|manually annotated)\b",
+     r"\b(?:data collection|we (?:collected|crawled))\b",
+     r"\b(?:dataset|corpus|annotators|samples)\b"),
+    (r"\b(?:hierarchy of classifiers|for each segment|selects? a (?:practice )?category)\b",
+     r"\b(?:annotation tool|text spans|training procedure|system architecture)\b",
+     r"\b(?:methodology|procedure|annotation scheme|pipeline|architecture|classifiers?)\b"),
+    (r"\b(?:testing set|test set|held.out|for testing)\b", r"\bfor training\b",
+     r"\b(?:agreement|precision|recall|accuracy|f1)\b"),
+)
 
 
 def reading_query(text, purpose="orientation"):
@@ -203,7 +214,14 @@ def single_paper_target(papers, selected, text, *, pending_attachment=False):
         if not candidates:
             raise PaperReadingTargetError("本轮指定的题名与 DOI 或多个来源不一致。请保留一个明确目标再发送。")
         if len(candidates) != 1:
-            raise PaperReadingTargetError("本轮指定的题名或 DOI 匹配多篇论文。请用唯一 DOI 区分，或只勾选一篇并改为「只看这篇」。")
+            by_id = {p.paper_id: p for p in papers}
+            originals = {by_id[pid].metadata.get("discovery_pdf_id") if
+                         by_id[pid].metadata.get("bibliographic_only") else pid for pid in candidates}
+            if len(originals) != 1 or not originals <= by_id.keys() or any(
+                by_id[pid].metadata.get("bibliographic_only") for pid in originals
+            ):
+                raise PaperReadingTargetError("本轮指定的题名或 DOI 匹配多篇论文。请用唯一 DOI 区分，或只勾选一篇并改为「只看这篇」。")
+            return next(pid for pid in candidates if by_id[pid].metadata.get("bibliographic_only"))
         return candidates.pop()
     if _TITLE_LIKE.match(tail) or re.match(r"doi\b|https?://doi\.org/|《", tail, re.I):
         raise PaperReadingTargetError("本轮指定的论文未匹配当前项目可用资料。请核对完整题名或 DOI。")
@@ -248,6 +266,62 @@ def paper_selection(papers, selected, topic, text, purpose):
         pid,
     ))
     return ranked[:MAX_PAPERS], False, is_reading
+
+
+
+def resolve_reading_materials(papers, selected, topic, text, purpose, chunks_for, project_root):
+    """Resolve bibliographic references before allocating the actual-text budget.
+
+    Identity/relationship metadata is not original text. Citations keep the PDF ID.
+    """
+    from pathlib import Path
+    by_id = {p.paper_id: p for p in papers}
+    ids, single, reading = paper_selection(papers, selected, topic, text, purpose)
+    if not reading:
+        return ids, single, reading, [], []
+    explicit = bool(selected or single or _named_papers(papers, text))
+    skipped, resolved = [], []
+    cache = {}
+    def readable(p):
+        if p.paper_id not in cache:
+            preview = _normalized((p.abstract or '').strip())
+            cache[p.paper_id] = any(c.text.strip() and
+                (p.metadata.get('chunk_origin') == 'body' or not preview or _normalized(c.text) not in preview)
+                for c in chunks_for(p.paper_id))
+        return cache[p.paper_id]
+    def actual(p):
+        if not p.metadata.get('bibliographic_only'):
+            return p
+        target = by_id.get(p.metadata.get('discovery_pdf_id'))
+        if (target and not target.metadata.get('bibliographic_only') and target.pdf_path
+                and Path(target.pdf_path).is_file()
+                and Path(target.pdf_path).resolve().is_relative_to(Path(project_root).resolve())
+                and readable(target)):
+            resolved.append({'clue_id': p.paper_id, 'clue_title': p.title,
+                             'paper_id': target.paper_id, 'title': target.title})
+            return target
+        skipped.append({'paper_id':p.paper_id,'title':p.title,
+                        'reason':'仅书目线索，未关联本项目可读的原文PDF'})
+        return None
+    candidates = []
+    for pid in ids if explicit else by_id:
+        p = actual(by_id[pid])
+        if p is None:
+            continue
+        if not explicit and not readable(p):
+            skipped.append({'paper_id':pid,'title':by_id[pid].title,
+                            'reason':'没有可供本轮阅读的已保存正文；题名和摘要不作为全文'})
+            continue
+        if p.paper_id not in {x.paper_id for x in candidates}:
+            candidates.append(p)
+    if not candidates:
+        reason = '；'.join(x['title']+'：'+x['reason'] for x in skipped[:8])
+        raise PaperReadingTargetError('本次没有可读原文。请先补全文或更正原文关联。'+reason)
+    if explicit:
+        effective = [p.paper_id for p in candidates]
+    else:
+        effective, _, _ = paper_selection(candidates, [], topic, text, purpose)
+    return effective, single or bool(resolved and len(effective)==1), reading, skipped, resolved
 
 
 def _normalized(text):
@@ -303,7 +377,7 @@ def _motivation_boundary(chunks, excerpts, motivation_refs):
 
 
 def provided_paper(paper, chunks=(), *, text="", purpose="orientation", choose_excerpts=True, candidate=False,
-                   complete_motivation=False):
+                   complete_motivation=False, comparison=False):
     query = reading_query(text, purpose)
     intent, _, _, tables, sections = query
     origin = preview_origin(paper)
@@ -330,7 +404,7 @@ def provided_paper(paper, chunks=(), *, text="", purpose="orientation", choose_e
     ranked = sorted(enumerate(pieces), key=lambda pair: (-pair[1][0],pair[0]))
     selected = {}
     seen = set()
-    selection_limit = 5 if candidate and intent == "method" else EXCERPTS_PER_PAPER
+    selection_limit = 5 if comparison or candidate and intent == "method" else EXCERPTS_PER_PAPER
     facets = {label: source for label, question, source in _FACET_RULES if question.search(text)}
     if intent != "method":
         facets = {}
@@ -362,6 +436,22 @@ def provided_paper(paper, chunks=(), *, text="", purpose="orientation", choose_e
                            "page":chunk.page if type(chunk.page) is int and chunk.page > 0 else None,
                            "origin":"body_excerpt" if paper.metadata.get("chunk_origin")=="body" else "stored_excerpt"}
 
+    if comparison:
+        normalized = {i: _layout_index(chunk.text[lo:hi], join_hyphenation=True)[0]
+                      for i, (_, chunk, lo, hi) in ranked}
+        for cues in _COMPARISON_CUES:
+            matches = [(tuple(bool(re.search(cue, normalized[i], re.I)) for cue in cues), score, -i)
+                       for i, (score, _, _, _) in ranked]
+            for strength, _, negative_index in sorted(matches, reverse=True):
+                if not any(strength):
+                    break
+                index = -negative_index
+                if index in selected:
+                    break
+                before = len(selected)
+                take(index)
+                if len(selected) > before:
+                    break
     if candidate and intent == "method" and not tables and not sections and pieces:
         points = asked_points(text)
         names = named_targets(points, text)
@@ -510,7 +600,7 @@ def provided_paper(paper, chunks=(), *, text="", purpose="orientation", choose_e
     if facets and regime:
         remaining_rank = sorted(ranked, key=lambda item: (*(-n for n in relevance(item[0])), -item[1][0], item[0]))
     for index, (score, chunk, first, last) in remaining_rank:
-        if not score and text and not relevance(index)[1]:
+        if not score and text and not relevance(index)[1] and (not comparison or selected):
             break
         take(index)
         if index in selected and len(selected) == 1 and text:
@@ -531,7 +621,7 @@ def provided_paper(paper, chunks=(), *, text="", purpose="orientation", choose_e
                         and _QUALIFIER.search(neighbor.text[lo:hi])):
                     take(adjacent)
                     break
-        if len(selected) >= EXCERPTS_PER_PAPER:
+        if len(selected) >= selection_limit:
             break
     def brief(entry):
         return {key: entry[key] for key in ("excerpt_id", "page", "start", "end")}

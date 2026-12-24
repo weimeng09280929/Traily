@@ -60,7 +60,9 @@ class LocalCallsDisabled(RuntimeError):
     retry_after_seconds = None
 
 
-def disable_live_calls(*, allow_model=False, allow_sources=False):
+def disable_live_calls(*, allow_model=False, allow_sources=False, allow_bibliography=False, allow_discovery=False, allow_challenges=False):
+    os.environ["SRA_ALLOW_DISCOVERY_SOURCES"] = "1" if allow_discovery else "0"
+    os.environ["SRA_ALLOW_CHALLENGE_SOURCES"] = "1" if allow_challenges else "0"
     from core.llm import LLMRegistry
     from core.research_tasks import sources
     import requests
@@ -72,7 +74,23 @@ def disable_live_calls(*, allow_model=False, allow_sources=False):
         LLMRegistry.from_config = classmethod(unavailable)
     if not allow_sources:
         sources.SOURCE_FUNCS = {name: unavailable for name in sources.SOURCE_FUNCS}
-        requests.sessions.Session.request = unavailable
+        if allow_bibliography or allow_discovery or allow_challenges:
+            from urllib.parse import urlsplit
+            original_request = requests.sessions.Session.request
+            def bibliography_only(session, method, url, *args, **kwargs):
+                parsed = urlsplit(url)
+                from core.tools.discovery_sources import PUBLICATION_SOURCES
+                from core.workspace.official_challenges import OFFICIAL_UPDATE_URLS
+                bibliography = (allow_bibliography and parsed.netloc in ("api.crossref.org", "api.openalex.org")
+                                and (parsed.path == "/works" or parsed.path.startswith("/works/")))
+                discovery = allow_discovery and url in PUBLICATION_SOURCES.values()
+                challenge = allow_challenges and url in OFFICIAL_UPDATE_URLS
+                if method.upper() == "GET" and parsed.scheme == "https" and (bibliography or discovery or challenge):
+                    return original_request(session, method, url, *args, **kwargs)
+                return unavailable()
+            requests.sessions.Session.request = bibliography_only
+        else:
+            requests.sessions.Session.request = unavailable
 
 
 def main():
@@ -83,6 +101,9 @@ def main():
     parser.add_argument("--allow-registration", action="store_true")
     parser.add_argument("--allow-live-model", action="store_true", help="Explicitly enable configured paid models for the personal demo; no extra experience cap")
     parser.add_argument("--allow-live-sources", action="store_true", help="Enable real literature sources for the personal demo")
+    parser.add_argument("--allow-live-bibliography", action="store_true", help="Enable only explicit Crossref/OpenAlex bibliography queries; models and general search remain disabled")
+    parser.add_argument("--allow-live-discovery", action="store_true", help="Enable only curated NISL/SecLab publication pages, not arbitrary supplied URLs or models")
+    parser.add_argument("--allow-live-challenges", action="store_true", help="Enable curated official challenge updates")
     args = parser.parse_args()
     if (args.allow_live_model or args.allow_live_sources) and args.mode != "demo":
         parser.error("真实账号体验请使用单独的费用保护入口；此选项仅用于自用 demo")
@@ -93,14 +114,18 @@ def main():
     configure(args.mode, port, args.data_root, args.allow_registration)
     if args.allow_live_model:
         os.environ["SRA_DRY_RUN"] = "false"
-    disable_live_calls(allow_model=args.allow_live_model, allow_sources=args.allow_live_sources)
+    disable_live_calls(allow_model=args.allow_live_model, allow_sources=args.allow_live_sources, allow_bibliography=args.allow_live_bibliography, allow_discovery=args.allow_live_discovery, allow_challenges=args.allow_live_challenges)
     from web.api import app
     import uvicorn
-    print(f"Scientific Agent {args.mode}: http://127.0.0.1:{port}", flush=True)
+    print(f"Traily 研迹    http://127.0.0.1:{port}", flush=True)
     if args.allow_live_model:
         print("Configured live model enabled; no added experience cost cap; original request and concurrency guards retained", flush=True)
     if args.allow_live_sources:
         print("Live literature sources enabled; original source limits and explicit task confirmation retained", flush=True)
+    if args.allow_live_bibliography:
+        print("Public bibliography enabled: Crossref/OpenAlex paper identity and direction topics; models remain separately controlled", flush=True)
+    if args.allow_live_discovery:
+        print("Curated discovery publication refresh enabled; user URLs are links only", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=port, workers=1)
 
 

@@ -2,12 +2,12 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.7 "Segoe UI", "Microsoft YaHei", sans-serif; }
 button, input, select, textarea { font: inherit; }
-button, .button-link { cursor: pointer; background: white; border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 8px 13px; text-decoration: none; }
+button, .button-link { cursor: pointer; background: var(--color-surface); border: 1px solid var(--line); color: var(--ink); border-radius: 8px; padding: 8px 13px; text-decoration: none; }
 button:hover, .button-link:hover { border-color: #92b7a8; background: #f1f6f1; }
 button:disabled { cursor: default; opacity: .5; }
 .primary { background: var(--green); border-color: var(--green); color: white; }
 .primary:hover { background: #174f40; color: white; }
-input, textarea, select { width: 100%; padding: 9px 11px; border: 1px solid #d8e1d9; border-radius: 7px; background: white; color: var(--ink); }
+input, textarea, select { width: 100%; padding: 9px 11px; border: 1px solid #d8e1d9; border-radius: 7px; background: var(--color-surface); color: var(--ink); }
 textarea { resize: vertical; }
 :focus-visible { outline: 2px solid #59927e; outline-offset: 3px; }
 label { display: grid; gap: 6px; margin: 14px 0; font-size: 13px; }
@@ -15,10 +15,10 @@ h1, h2, h3, p { margin-top: 0; }
 h1 { font-size: 26px; line-height: 1.4; font-weight: 650; letter-spacing: -.6px; margin-bottom: 9px; }
 h2 { font-size: 18px; margin-bottom: 13px; } h3 { font-size: 15px; margin-bottom: 8px; }
 a { color: var(--green); } small { color: var(--muted); }
-.topbar { min-height: 78px; display: flex; align-items: center; gap: 20px; justify-content: space-between; padding: 14px 26px; background: white; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+.topbar { min-height: 78px; display: flex; align-items: center; gap: 20px; justify-content: space-between; padding: 14px 26px; background: var(--color-surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
 .brand { display: flex; gap: 12px; align-items: center; text-decoration: none; color: var(--ink); font-size: 18px; font-weight: 650; }
 .brand small { display: block; font-size: 11px; font-weight: 400; letter-spacing: 1px; }
-.brand-symbol { width: 41px; height: 41px; display: grid; place-items: center; color: white; background: var(--green); border-radius: 12px; font-family: serif; }
+.brand-symbol { flex: none; }
 .project-tools { display: flex; gap: 12px; align-items: center; }
 .project-tools select { width: min(24vw, 300px); } .quiet-link { font-size: 12px; color: var(--muted); }
 .layout { display: grid; grid-template-columns: 182px minmax(340px, 1fr) 350px; align-items: start; max-width: 1800px; margin: auto; }
@@ -35,14 +35,14 @@ nav { display: grid; gap: 6px; }
 .capabilities summary { cursor: pointer; } .capabilities p { margin: 10px 0; }
 main { padding: 32px 30px 70px; border-left: 1px solid var(--line); min-height: calc(100vh - 78px); }
 .page-intro { color: var(--muted); margin-bottom: 25px; max-width: 640px; }
-.card { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 21px; margin-bottom: 18px; }
+.card { background: var(--color-surface); border: 1px solid var(--line); border-radius: 12px; padding: 21px; margin-bottom: 18px; }
 .card.accent { background: var(--pale); border-color: #d5e5d5; }
 .card p:last-child { margin-bottom: 0; }
 .muted { color: var(--muted); } .small { font-size: 12px; }
 .card-heading, .button-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .button-row { justify-content: flex-start; margin-top: 15px; }
 .counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 20px 0; }
-.count { background: white; border: 1px solid var(--line); border-radius: 9px; padding: 13px; font-size: 12px; color: var(--muted); }
+.count { background: var(--color-surface); border: 1px solid var(--line); border-radius: 9px; padding: 13px; font-size: 12px; color: var(--muted); }
 .count strong { display: block; font-size: 24px; font-weight: 550; color: var(--green); }
 .tag { display: inline-block; border-radius: 5px; padding: 2px 7px; background: #f0f4f1; color: #536b5d; font-size: 11px; margin-right: 6px; }
 .tag.warning { color: #8b632a; background: #fcf0d9; }
@@ -57,7 +57,7 @@ details.paper summary { cursor: pointer; font-size: 13px; font-weight: 550; }
 .paper-actions button { font-size: 12px; padding: 4px 8px; }
 .field-hint { font-size: 11px; color: var(--muted); margin: -5px 0 10px; }
 .editor { border-top: 3px solid #729f82; }
-.guide-panel { position: sticky; top: 78px; height: calc(100dvh - 78px); max-height: calc(100dvh - 78px); padding: 24px 18px 18px; background: white; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.guide-panel { position: sticky; top: 78px; height: calc(100dvh - 78px); max-height: calc(100dvh - 78px); padding: 24px 18px 18px; background: var(--color-surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
 .guide-heading { display: flex; align-items: center; justify-content: space-between; }
 .guide-heading .eyebrow { margin: 0; } .guide-heading h2 { font-size: 17px; margin: 4px 0 0; }
 .mode-tag { font-size: 10px; color: var(--green); background: var(--pale); border-radius: 20px; padding: 4px 8px; }
@@ -75,7 +75,7 @@ details.paper summary { cursor: pointer; font-size: 13px; font-weight: 550; }
 .message-label { display: block; color: var(--muted); font-size: 10px; margin-bottom: 6px; }
 .message.error { background: #fff3eb; color: #965634; }
 .message .source { display: block; margin-top: 7px; font-size: 11px; }
-.suggestion { background: white; border: 1px solid #d7e2d7; border-radius: 7px; padding: 9px; margin-top: 9px; white-space: normal; }
+.suggestion { background: var(--color-surface); border: 1px solid #d7e2d7; border-radius: 7px; padding: 9px; margin-top: 9px; white-space: normal; }
 .suggestion summary { cursor: pointer; } .suggestion p { white-space: pre-wrap; }
 .suggestion button { font-size: 11px; padding: 5px 8px; margin-top: 6px; }
 .guide-form { padding-top: 12px; border-top: 1px solid var(--line); }

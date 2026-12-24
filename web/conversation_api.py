@@ -10,6 +10,10 @@ from core.research_tasks.service import TaskError as _TaskError
 from core.research_tasks.service import TaskNotFound as _TaskNotFound
 from core.workspace.paper_reading import PaperReadingTargetError, single_paper_target
 from core.workspace.service import WorkspaceError, RevisionConflict
+from core.workspace.direction_practice import PracticeUpdate, practice_state
+from core.workspace.direction_sources import (
+    DirectionDecision, Selection, identity_details, identity_for, save_selection, sources,
+)
 from core.workspace.conversations import (
     ConversationService,
     ConversationNotFound,
@@ -186,11 +190,16 @@ def build_conversation_router(config, require_project, generator, task_starter=N
                     TeachingService(s).free(conversation_id, request)
                 )
             normalize_public_domain(project.domain)
+            from core.workspace.direction_discovery import intent as direction_intent
             from core.workspace.plans import requested
 
             if (
                 task_starter is not None
-                and not (request.passage or request.reading_guide)
+                and direction_intent(request.content) is None
+                and request.direction_source is None
+                and request.catalog_selection is None
+                and request.author_selection is None
+                and not (request.passage or request.reading_guide or request.full_reading)
                 and requested(request.content, request.plan_request) is None
             ):
                 # 只识别明确的检索授权；普通问答、阅读材料、页面操作照常走讨论。
@@ -204,6 +213,97 @@ def build_conversation_router(config, require_project, generator, task_starter=N
             return result_response(
                 s.send(conversation_id, request, project.topic, generator(project), search_available=task_starter is not None)
             )
+        except (WorkspaceError, ValueError) as exc:
+            fail(exc)
+
+    @router.get("/{project_id}/conversations/{conversation_id}/messages/{message_id}/practice")
+    def get_practice(project_id: str, conversation_id: str, message_id: str):
+        s, _ = service(project_id)
+        try:
+            return practice_state(s, conversation_id, message_id)
+        except WorkspaceError as exc:
+            fail(exc)
+
+    @router.put("/{project_id}/conversations/{conversation_id}/messages/{message_id}/practice")
+    def update_practice(project_id: str, conversation_id: str, message_id: str, update: PracticeUpdate):
+        s, _ = service(project_id)
+        try:
+            return practice_state(s, conversation_id, message_id, update)
+        except WorkspaceError as exc:
+            fail(exc)
+
+    message_route = "/{project_id}/conversations/{conversation_id}/messages/{message_id}"
+    evidence_route = message_route + "/directions/{candidate_id}/identity"
+
+    @router.get(message_route + "/sources")
+    def get_direction_sources(project_id: str, conversation_id: str, message_id: str):
+        s, _ = service(project_id)
+        try:
+            return sources(s, conversation_id, message_id)
+        except (WorkspaceError, ValueError) as exc:
+            fail(exc)
+
+    @router.put(message_route + "/sources")
+    def store_direction_sources(project_id: str, conversation_id: str, message_id: str, body: Selection):
+        s, _ = service(project_id)
+        try:
+            return save_selection(s, conversation_id, message_id, body)
+        except (WorkspaceError, ValueError) as exc:
+            fail(exc)
+
+    @router.get(evidence_route)
+    def get_direction_identity(project_id: str, conversation_id: str, message_id: str, candidate_id: str,
+                               year: int | None = Query(None, ge=1900, le=2200),
+                               ccf_version: str | None = None, scie_version: str | None = None,
+                               jcr_version: str | None = None, cas_version: str | None = None):
+        s, _ = service(project_id)
+        try:
+            identity = identity_for(s, conversation_id, message_id, candidate_id)
+            return identity_details(identity, year=year, ccf_version=ccf_version,
+                                    journal_versions={"SCIE": scie_version, "JCR_JIF": jcr_version,
+                                                      "CAS": cas_version})
+        except (WorkspaceError, ValueError) as exc:
+            fail(exc)
+
+    @router.put(evidence_route)
+    def set_direction_identity(project_id: str, conversation_id: str, message_id: str, candidate_id: str,
+                               body: DirectionDecision):
+        s, _ = service(project_id)
+        try:
+            identity = identity_for(s, conversation_id, message_id, candidate_id, binding=body.binding)
+            identity.decide(body)
+            return identity_details(identity)
+        except WorkspaceError as exc:
+            fail(exc)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post(evidence_route + "/query", status_code=202)
+    def verify_direction_identity(project_id: str, conversation_id: str, message_id: str, candidate_id: str):
+        from core.workspace.paper_identity import submit_query
+        s, _ = service(project_id)
+        try:
+            identity = identity_for(s, conversation_id, message_id, candidate_id)
+            submit_query(identity)
+            return {"revision": identity.read()["revision"], "message": "已提交书目核验"}
+        except (WorkspaceError, ValueError) as exc:
+            fail(exc)
+
+    @router.post("/{project_id}/conversations/{conversation_id}/messages/{message_id}/directions/{candidate_id}/save")
+    def save_direction_paper(project_id: str, conversation_id: str, message_id: str, candidate_id: str):
+        s, _ = service(project_id)
+        try:
+            return s.save_direction_paper(conversation_id, message_id, candidate_id)
+        except (WorkspaceError, ValueError) as exc:
+            fail(exc)
+
+    @router.post("/{project_id}/conversations/{conversation_id}/messages/{message_id}/challenges/{object_id}/{action}")
+    def direction_challenge(project_id: str, conversation_id: str, message_id: str, object_id: str, action: str):
+        if action not in {"save", "refresh"}:
+            raise HTTPException(404, "榜题操作不存在")
+        s, _ = service(project_id)
+        try:
+            return s.act_on_direction_challenge(conversation_id, message_id, object_id, action)
         except (WorkspaceError, ValueError) as exc:
             fail(exc)
 

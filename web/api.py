@@ -1,4 +1,4 @@
-"""科研 Agent 系统 Web API。
+"""Traily 研迹 Web API。
 
 启动方式：
     python -m web.api
@@ -83,6 +83,11 @@ def _guard_single_instance() -> None:
     """
     if os.environ.get("SRA_WEB_SKIP_GUARD", "").lower() in ("1", "true", "yes"):
         return
+    # 托管平台（sites/Render/Fly 等）由平台自己保证单实例，且重启时旧进程
+    # 可能还在优雅退出，这时端口探测只会把新实例判成"重复启动"直接退出，
+    # 表现就是"服务没有在指定端口上响应"。因此云端部署显式关掉本检查。
+    if os.environ.get("SRA_CLOUD_HOSTED", "").lower() in ("1", "true", "yes"):
+        return
     import socket
 
     port = int(os.environ.get("SRA_WEB_PORT") or os.environ.get("PORT") or "8001")
@@ -121,9 +126,12 @@ from typing import Annotated
 from fastapi import Query
 from fastapi import Request
 from pydantic import Field as AuthField
-from core.local_accounts import AccountStore, LoginThrottled, SESSION_SECONDS, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH
+from core.local_accounts import AccountStore, LoginThrottled, SESSION_SECONDS, MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, normalize_email, validate_password
+from core import cloud_auth
+from core import cloud_sync
 from core.resource_limits import RESOURCES, ACTOR, CapacityError, heavy_operation
 import hmac
+import secrets
 
 from core.config import get_config  # noqa: E402
 from core.product_boundary import inspect_boundary, public_boundary, historical_stage, NOTICE  # noqa: E402
@@ -301,29 +309,50 @@ class ProjectState:
 logger = logging.getLogger("sra.api")
 _CONFIG = get_config()
 _AUTH_MODE = os.environ.get("SRA_AUTH_MODE", "accounts").strip().lower()
-if _AUTH_MODE not in {"local", "accounts"}:
-    raise RuntimeError("SRA_AUTH_MODE 必须为 local 或 accounts")
+if _AUTH_MODE not in {"local", "accounts", "public", "cloud"}:
+    raise RuntimeError("SRA_AUTH_MODE 必须为 local、accounts、public 或 cloud")
+# public：公网免登录单工作区。所有访客共享同一身份与同一批项目，用于公开演示。
+# cloud：公网上线模式。身份由 WorkBuddy 云服务用邮箱验证码确认，
+#        本机账号库只保存会话与项目归属，不保存密码。
+_PUBLIC_USER = "public"
 _ACCOUNT_STORE = AccountStore(Path(os.environ.get("SRA_ACCOUNTS_DB") or (_CONFIG.paths.projects / ".local-accounts.db")))
 if _AUTH_MODE == "accounts" and not _ACCOUNT_STORE.path.is_file():
     raise RuntimeError("账号模式的账号库尚未初始化；请先运行管理命令")
-if _AUTH_MODE == "accounts":
+if _AUTH_MODE == "cloud" and not _ACCOUNT_STORE.path.is_file():
+    # 只存放会话与项目归属，没有任何密码材料，因此可以自动初始化。
+    _ACCOUNT_STORE.initialize()
+if _AUTH_MODE in {"accounts", "cloud"}:
     _ACCOUNT_STORE.check_schema()
 _CURRENT_USER: contextvars.ContextVar[str | None] = contextvars.ContextVar("sra_user", default=None)
 
 
+def _needs_login() -> bool:
+    """本地会话是否必须存在。cloud 与 accounts 都要，public/local 不要。"""
+    return _AUTH_MODE in {"accounts", "cloud"}
+
+
 def _active_user() -> str:
     user = _CURRENT_USER.get()
-    if _AUTH_MODE == "accounts" and user is None:
+    if _needs_login() and user is None:
         raise HTTPException(401, "请重新登录")
+    if _AUTH_MODE == "public":
+        return user or _PUBLIC_USER
     return user or ""
 
 
 def _check_owner(project_id: str) -> None:
-    if _AUTH_MODE == "accounts":
+    if _needs_login():
         directory = _CONFIG.paths.project_dir(project_id)
         if (directory.is_symlink() or directory.resolve().parent != _CONFIG.paths.projects.resolve()
                 or not _CONFIG.paths.project_db(project_id).resolve().is_relative_to(directory.resolve())
                 or not _ACCOUNT_STORE.owns(project_id, _active_user())):
+            raise HTTPException(404, "项目不存在")
+    elif _AUTH_MODE == "public":
+        # 免登录公开模式仍拒绝符号链接与越界路径，避免借项目编号读到目录外文件。
+        directory = _CONFIG.paths.project_dir(project_id)
+        if (directory.is_symlink()
+                or directory.resolve().parent != _CONFIG.paths.projects.resolve()
+                or not _CONFIG.paths.project_db(project_id).resolve().is_relative_to(directory.resolve())):
             raise HTTPException(404, "项目不存在")
 _PROJECTS: dict[str, ProjectState] = {}
 _BRIDGE = HumanCallbackBridge()
@@ -697,14 +726,14 @@ async def _instance_lifespan(application):
             p.thread is not None and p.thread.is_alive() for p in _PROJECTS.values()
         )
     with running_instance(_CONFIG.paths.root, _CONFIG.paths.projects,
-                          _ACCOUNT_STORE.path if _AUTH_MODE == "accounts" else None,
+                          _ACCOUNT_STORE.path if _needs_login() else None,
                           _AUTH_MODE, clean_shutdown=settled):
         from core.workspace.conversation_moves import recover_journals
         if recover_journals(_CONFIG.paths):_scan_existing_projects()
         yield
 
 
-app = FastAPI(title="科研 Agent 系统", version="0.1.0", lifespan=_instance_lifespan)
+app = FastAPI(title="Traily 研迹", version="0.1.0", lifespan=_instance_lifespan)
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -829,8 +858,9 @@ def create_project(req: CreateProjectRequest) -> dict:
     )
     with _LOCK:
         _PROJECTS[project_id] = state
-    if _AUTH_MODE == "accounts":
+    if _needs_login():
         _ACCOUNT_STORE.claim_new(project_id, _active_user())
+        cloud_sync.record_project(project_id, _active_user(), topic)
     store = KnowledgeStore(_CONFIG.paths.project_db(project_id))
     store.save_kv("research.topic", topic)
     store.save_kv("project.domain", state.domain)
@@ -854,7 +884,7 @@ def list_projects(
     with _LOCK:
         _scan_existing_projects()
         states = list(_PROJECTS.values())
-        if _AUTH_MODE == "accounts":
+        if _needs_login():
             allowed = _ACCOUNT_STORE.project_ids(_active_user())
             states = [state for state in states if state.project_id in allowed]
     page = project_page(project_rows(_CONFIG.paths, states), limit=limit, offset=offset,
@@ -885,7 +915,7 @@ def list_recent_conversations(
     with _LOCK:
         _scan_existing_projects()
         states = list(_PROJECTS.values())
-        if _AUTH_MODE == "accounts":
+        if _needs_login():
             allowed = _ACCOUNT_STORE.project_ids(_active_user())
             states = [state for state in states if state.project_id in allowed]
     projects = project_rows(_CONFIG.paths, states)
@@ -1185,6 +1215,69 @@ def get_recommendations(project_id: str) -> dict:
     }
 
 
+@app.get("/api/projects/{project_id}/papers/{paper_id}/identity")
+def paper_identity(project_id: str, paper_id: str):
+    _require_project(project_id)
+    from core.workspace.paper_identity import IdentityService
+    try:
+        data = IdentityService(_CONFIG.paths.project_db(project_id), paper_id).read()
+        from core.workspace.channel_evaluation import evaluate
+        data["channel_evaluation"] = evaluate(data)
+        return data
+    except StoreError:
+        raise HTTPException(404, "论文不属于当前项目") from None
+
+
+@app.get("/api/projects/{project_id}/papers/{paper_id}/channel-evaluation")
+def paper_channel_evaluation(project_id: str, paper_id: str, year: int | None = None,
+                             ccf_version: str | None = None, scie_version: str | None = None,
+                             jcr_version: str | None = None, cas_version: str | None = None):
+    _require_project(project_id)
+    from core.workspace.paper_identity import IdentityService
+    from core.workspace.channel_evaluation import evaluate
+    try:
+        if year is not None and not 1900 <= year <= 2200:
+            raise ValueError("年份须在 1900–2200 范围")
+        return evaluate(IdentityService(_CONFIG.paths.project_db(project_id), paper_id).read(),
+                        year, ccf_version, {"SCIE": scie_version, "JCR_JIF": jcr_version, "CAS": cas_version})
+    except StoreError:
+        raise HTTPException(404, "论文不属于当前项目") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@app.post("/api/projects/{project_id}/papers/{paper_id}/identity/query")
+def query_paper_identity(project_id: str, paper_id: str):
+    _require_project(project_id)
+    from core.workspace.paper_identity import IdentityService, submit_query
+    service = IdentityService(_CONFIG.paths.project_db(project_id), paper_id)
+    try:
+        service.read()
+    except StoreError:
+        raise HTTPException(404, "论文不属于当前项目") from None
+    try:
+        submit_query(service)
+    except ValueError as exc:
+        raise HTTPException(429, str(exc)) from None
+    return JSONResponse(status_code=202, content={"message": "已提交核验，可先阅读原材料"})
+
+
+from core.workspace.paper_identity import Decision as PaperIdentityDecision
+from core.knowledge.store import StoreError
+
+
+@app.put("/api/projects/{project_id}/papers/{paper_id}/identity")
+def decide_paper_identity(project_id: str, paper_id: str, body: PaperIdentityDecision):
+    _require_project(project_id)
+    from core.workspace.paper_identity import IdentityService
+    try:
+        return IdentityService(_CONFIG.paths.project_db(project_id), paper_id).decide(body)
+    except StoreError:
+        raise HTTPException(404, "论文不属于当前项目") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @app.get("/api/projects/{project_id}/papers")
 def list_papers(project_id: str) -> dict:
     _require_project(project_id)
@@ -1194,6 +1287,8 @@ def list_papers(project_id: str) -> dict:
     except Exception as e:  # noqa: BLE001
         return {"papers": [], "error": f"读取失败: {e}"}
 
+    from core.workspace.channel_evaluation import evaluate, journal_rows, kind, summary
+    annual = None
     result = []
     for p in papers:
         # 即时补充期刊质量字段（对旧数据兜底：入库时未填充的在此补上）
@@ -1201,6 +1296,12 @@ def list_papers(project_id: str) -> dict:
         # 不发起 OpenAlex/Crossref 网络请求（避免接口阻塞超时）。
         # DOI 反查 + OA PDF 查找由后台补全脚本（_backfill_pdf_quality.py）持久化写回 DB。
         meta = p.metadata or {}
+        identity = store.get_kv("paper-identity:" + p.paper_id, {})
+        adopted = identity.get("adopted") or {}
+        if annual is None and adopted and kind(adopted) == "journal":
+            annual = journal_rows()
+        evaluation = evaluate(identity, rows=annual)
+
         if "impact_factor" not in meta:
             # 旧论文 metadata 里没有质量字段，即时补充
             tmp = {
@@ -1232,10 +1333,18 @@ def list_papers(project_id: str) -> dict:
         from core.knowledge.paper_text import preview_label
         result.append({
             "paper_id": p.paper_id,
-            "title": p.title,
-            "authors": p.authors,
-            "year": p.year,
-            "venue": p.venue,
+            "title": adopted.get("title") or p.title,
+            "authors": adopted.get("authors", []) if adopted else p.authors,
+            "year": adopted.get("year") if adopted else p.year,
+            "venue": adopted.get("venue", "") if adopted else (p.venue if p.venue != "OpenAlex" else ""),
+            "identity_status": identity.get("status", "unqueried"),
+            "identity_type": adopted.get("work_type", ""),
+            "channel_evaluation_summary": summary(evaluation),
+            "discovery_origins": meta.get("discovery_origins", []),
+            "bibliographic_only": meta.get("bibliographic_only", False),
+            "discovery_pdf_id": meta.get("discovery_pdf_id"),
+            "discovery_link_revision": meta.get("discovery_link_revision", 0),
+
             "arxiv_id": p.arxiv_id,
             "abstract": p.abstract,
             "text_label": preview_label(p),
@@ -2020,6 +2129,34 @@ def import_unlinked_paper(project_id: str, body: dict) -> dict:
     }
 
 
+@app.get("/api/projects/{project_id}/papers/{paper_id}/pdf/preview")
+def preview_paper_pdf(project_id: str, paper_id: str, version: str | None = None):
+    """Inline access to the project-local original only."""
+    _require_project(project_id)
+    from hashlib import sha256
+    from core.knowledge.store import StoreError
+    from core.workspace.full_paper import local_original
+
+    db = _CONFIG.paths.project_db(project_id)
+    try:
+        paper = KnowledgeStore(db, initialize=False).get_paper(paper_id)
+    except StoreError:
+        raise HTTPException(404, "尚无 PDF，可上传或关联") from None
+    path = local_original(paper, db.parent)
+    if path is None:
+        raise HTTPException(404, "尚无 PDF，可上传或关联")
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        raise HTTPException(404, "尚无 PDF，可上传或关联") from None
+    digest = sha256(content).hexdigest()
+    if version and version != digest:
+        raise HTTPException(409, "当前原件与回答生成时的版本不同，请查看文字快照")
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition":"inline","Cache-Control":"private, no-store",
+                             "X-PDF-Version":digest})
+
+
 @app.get("/api/projects/{project_id}/papers/{paper_id}/pdf")
 def download_paper_pdf(project_id: str, paper_id: str):
     """代理下载论文 PDF：后端拉取 PDF 存到本地，前端真正一键下载。
@@ -2048,7 +2185,7 @@ def download_paper_pdf(project_id: str, paper_id: str):
     from core.storage_paths import project_file
     local_pdf = project_file(paper.pdf_path, _CONFIG.paths.project_dir(project_id), data_root=_CONFIG.paths.root) if paper.pdf_path else None
     if local_pdf is not None and local_pdf.is_file():
-        if _AUTH_MODE == "accounts" and not local_pdf.is_relative_to(
+        if _needs_login() and not local_pdf.is_relative_to(
             _CONFIG.paths.project_dir(project_id).resolve()
         ):
             raise HTTPException(404, "项目文件不存在")
@@ -2378,9 +2515,25 @@ def regenerate_method_doc(project_id: str, req: Optional[RegenerateMethodDocRequ
 
     16384-token 的长文档生成经网关需数分钟，同步 HTTP 会超时——
     因此改为后台线程生成，前端轮询 GET /method-doc-status 取结果。
+
+    注意：这是**会真实调用模型**的入口。之前它没有判 ``dry_run``，
+    是唯一绕过全局开关的路径；现在统一走 billing，余额不足直接拒绝。
     """
     state = _require_project(project_id)
     _public_domain(state.domain)
+    if not _CONFIG.dry_run and _needs_login():
+        # 先做一次可行性预检：余额明显不够就别启动后台线程，
+        # 否则用户要等轮询几秒才看到失败。
+        from core.llm import billing as _billing
+        from core.llm.tokendance_catalog import estimated_credits, resolve
+
+        _uid = _active_user()
+        _spec = resolve(None)
+        _need = estimated_credits(_spec, 8000, 16384)
+        if not _ACCOUNT_STORE.user_key(_uid):
+            _bal = _ACCOUNT_STORE.ensure_credits(_uid, _CONFIG.llm.initial_credits)
+            if _bal < _need:
+                raise HTTPException(402, f"科研点不足：本次生成约需 {_need} 点，当前剩余 {_bal} 点")
     with _METHOD_REGEN_LOCK:
         job = _METHOD_REGEN_JOBS.get(project_id)
         if job and job.get("status") == "running":
@@ -2399,7 +2552,8 @@ def regenerate_method_doc(project_id: str, req: Optional[RegenerateMethodDocRequ
                 "status": "running", "content": "", "message": "", "error": "",
             }
         try:
-            content = _generate_method_doc(project_id, (req.extra_hint if req else "") or "")
+            content = _generate_method_doc(project_id, (req.extra_hint if req else "") or "",
+                                          user_id=_active_user())
             from core.knowledge import ArtifactType
             am = _artifact_manager(project_id)
             store = KnowledgeStore(_CONFIG.paths.project_db(project_id))
@@ -2435,7 +2589,7 @@ def regenerate_method_doc(project_id: str, req: Optional[RegenerateMethodDocRequ
             "message": "重新生成已启动（约 3-6 分钟），请轮询状态接口"}
 
 
-def _generate_method_doc(project_id: str, hint: str) -> str:
+def _generate_method_doc(project_id: str, hint: str, user_id: str = "") -> str:
     """基于项目已有产物重建方法文档正文（供后台线程调用）。"""
     store = KnowledgeStore(_CONFIG.paths.project_db(project_id))
     state = _PROJECTS.get(project_id)
@@ -2457,26 +2611,42 @@ def _generate_method_doc(project_id: str, hint: str) -> str:
         "方法概述、与已有方法对比、核心公式设计（LaTeX）、算法伪代码、复杂度分析、"
         "实验设计建议。素材缺失的小节请基于研究主题合理构造，不要输出空章节。"
     )
-    registry = LLMRegistry.from_config(_CONFIG)
-    resp = None
-    for attempt in range(2):
-        resp = registry.complete(
-            task_type="design_method_formalize",
-            system=(
-                "你是科研方法形式化助手。基于给定素材整合完整方法文档，"
-                "输出 Markdown 格式，不得输出空内容或省略章节。" + MATH_DOCUMENT_GUIDE
-            ),
-            prompt=prompt,
-            # 推理模型经网关时 reasoning 也计入 max_tokens，2048 默认值
-            # 必然被思考耗尽（finish=length、content 空）——直接给足预算，
-            # 免去 registry 里"空内容→升级重试"浪费的一整轮等待。
-            max_tokens_override=16384,
-        )
-        if resp is not None and (resp.text or "").strip():
-            break
-    content = (resp.text if resp else "").strip()
+    system_text = (
+        "你是科研方法形式化助手。基于给定素材整合完整方法文档，"
+        "输出 Markdown 格式，不得输出空内容或省略章节。" + MATH_DOCUMENT_GUIDE
+    )
+    # dry_run 或没有账号体系时走原路径（占位/本地场景不涉及计费）
+    if _CONFIG.dry_run or not user_id:
+        registry = LLMRegistry.from_config(_CONFIG)
+        resp = None
+        for attempt in range(2):
+            resp = registry.complete(
+                task_type="design_method_formalize",
+                system=system_text,
+                prompt=prompt,
+                # 推理模型经网关时 reasoning 也计入 max_tokens，2048 默认值
+                # 必然被思考耗尽（finish=length、content 空）——直接给足预算，
+                # 免去 registry 里"空内容→升级重试"浪费的一整轮等待。
+                max_tokens_override=16384,
+            )
+            if resp is not None and (resp.text or "").strip():
+                break
+        content = (resp.text if resp else "").strip()
+        if not content:
+            raise RuntimeError("模型连续返回空内容，请稍后重试")
+        return content
+
+    # 真实调用：统一走计费层，扣科研点、按实结算、失败退款都在里面完成
+    from core.llm import billing
+
+    text, charge = billing.invoke(
+        store=_ACCOUNT_STORE, user_id=user_id, config=_CONFIG,
+        model_id=None, system=system_text, prompt=prompt, max_tokens=16384,
+    )
+    content = (text or "").strip()
     if not content:
-        raise RuntimeError("模型连续返回空内容，请稍后重试")
+        raise RuntimeError("模型连续返回空内容，科研点已退回，请稍后重试")
+    logger.info("方法文档生成完成 user=%s 扣点=%d 余额=%d", user_id, charge.credits, charge.balance)
     return content
 
 
@@ -2789,7 +2959,7 @@ def download_artifact(project_id: str, artifact_type: str, format: str = "md", p
     if artifact_type in ("experiment-tasks", "experiment-code"):
         exp_dir = _CONFIG.paths.project_dir(project_id) / "experiments"
         readme_path = exp_dir / "README.md"
-        if _AUTH_MODE == "accounts" and not readme_path.resolve().is_relative_to(_CONFIG.paths.project_dir(project_id).resolve()):
+        if _needs_login() and not readme_path.resolve().is_relative_to(_CONFIG.paths.project_dir(project_id).resolve()):
             raise HTTPException(404, "项目文件不存在")
         if readme_path.exists():
             md_content = readme_path.read_text(encoding="utf-8")
@@ -3868,7 +4038,18 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
         abstract = text_content[:5000]
 
     if ext == ".pdf" and (parse_error or not abstract.strip()):
-        raise HTTPException(422, "PDF 解析未取得可用正文，未入库。请核对文本层与本地解析依赖，扫描件可改用可读文本后手动重试。")
+        from io import BytesIO
+        from pypdf import PdfReader
+        try:
+            valid_pdf = PdfReader(BytesIO(raw))
+            if not valid_pdf.pages:
+                raise ValueError("empty PDF")
+        except Exception:
+            raise HTTPException(422, "文件不是可打开的 PDF，未入库。") from None
+        parse_mode = "unreadable"
+        parse_error = "原 PDF 已保存，尚未取得可读正文；可查看原文并手动补录身份，正文问答需要可读文本。"
+        abstract = ""
+        mineru_doc = None
 
     from core.knowledge import Paper
     # 清理文件名/标题中可能残留的前端 HTML 标签
@@ -3882,6 +4063,7 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
         pdf_path=str(pdf_path) if pdf_path else None,
         source_stage="upload",
         metadata={
+            "original_filename": filename,
             "parse_mode": parse_mode,
             "parse_error": parse_error,
             "text_origin": "body_opening",
@@ -3916,14 +4098,14 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
     from core.knowledge.paper_text import text_windows
     if text_content:
         segments = [(text_content, None)]
-    elif mineru_doc.sections and parse_mode != "local":
+    elif mineru_doc and mineru_doc.sections and parse_mode != "local":
         # Local text-layer fallback gives one physical PDF page per section.
         segments = [(sec.text, sec.page if parse_mode=="fallback" else None)
                     for sec in mineru_doc.sections if sec.text and sec.text.strip()]
     else:
-        segments = [(mineru_doc.full_text, None)]
+        segments = [(mineru_doc.full_text, None)] if mineru_doc else []
     if not segments and mineru_doc and mineru_doc.full_text:
-        segments = [(mineru_doc.full_text, None)]
+        segments = [(mineru_doc.full_text, None)] if mineru_doc else []
     if ext == ".pdf" and sum(len(part) for part,_ in segments)>2_000_000:
         raise HTTPException(422, "PDF 提取正文超过 200 万字符，未入库，请分文件后重试。")
     paper_chunks = []
@@ -4015,8 +4197,9 @@ from web.project_exports_api import build_exports_router  # noqa: E402
 
 
 def _register_conversation_project(pid, topic, domain, created_at):
-    if _AUTH_MODE == "accounts":
+    if _needs_login():
         _ACCOUNT_STORE.claim_new(pid, _active_user())
+        cloud_sync.record_project(pid, _active_user(), topic)
     with _LOCK:
         if pid not in _PROJECTS:
             store = KnowledgeStore(_CONFIG.paths.project_db(pid),read_only=True)
@@ -4025,7 +4208,7 @@ def _register_conversation_project(pid, topic, domain, created_at):
 
 
 app.include_router(build_home_router(lambda:_CONFIG,_require_project,_register_conversation_project,
-                                     owner_id=lambda: _active_user() if _AUTH_MODE == "accounts" else None))
+                                     owner_id=lambda: _active_user() if _needs_login() else None))
 app.include_router(build_exports_router(lambda:_CONFIG, _require_project,
     lambda state:_workspace_workflow(state,include_materials=True), download_artifact,
     _make_download, _md_to_docx_response, _md_to_pdf_response))
@@ -4039,7 +4222,15 @@ class _LoginBody(BaseModel):
     password: str = AuthField(min_length=1, max_length=256)
 
 
-class _RegisterBody(BaseModel):
+class _LocalRegisterBody(BaseModel):
+    """本机注册（accounts 模式）：只设密码，不涉及验证码。
+
+    名字必须和 cloud 版 ``_RegisterBody`` 分开。这两个类原先同名，
+    后定义的带 verification_id / code 的版本把前一个覆盖了，于是
+    /api/auth/register-local 也要求验证码——而 accounts 模式根本没有
+    发码通道，本机注册等于彻底不可用。
+    """
+
     model_config = {"extra": "forbid"}
     email: str = AuthField(min_length=3, max_length=254)
     password: str = AuthField(min_length=8, max_length=256)
@@ -4056,20 +4247,448 @@ def _registration_allowed(request: Request) -> bool:
 def auth_options(request: Request):
     return {"mode":_AUTH_MODE,"registration_enabled":_registration_allowed(request),
             "min_password_length":MIN_PASSWORD_LENGTH,"max_password_length":MAX_PASSWORD_LENGTH,
-            "email_verification_required":False}
+            "email_verification_required":False,
+            # cloud 模式用邮箱验证码登录，前端据此显示「获取验证码」入口
+            "email_code_login": _AUTH_MODE == "cloud" and cloud_auth.configured()}
+
+
+# ===== cloud 模式：邮箱验证码登录 =====
+
+class _SendCodeBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    # login：注册/验证码登录；reset：忘记密码。云端按用途区分邮件与校验口径。
+    purpose: str = AuthField(default="login", max_length=16)
+
+
+class _PasswordLoginBody(BaseModel):
+    """登录：邮箱 + 密码。"""
+
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    password: str = AuthField(min_length=1, max_length=256)
+
+
+class _RegisterBody(BaseModel):
+    """注册：验证码证明邮箱归属，同时设置密码，成功后直接登录。"""
+
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    verification_id: str = AuthField(min_length=8, max_length=4096)
+    code: str = AuthField(min_length=4, max_length=12)
+    password: str = AuthField(min_length=1, max_length=256)
+    confirm_password: str = AuthField(min_length=1, max_length=256)
+
+
+class _ResetBody(BaseModel):
+    """忘记密码：验证码换新密码，成功后自动登录。"""
+
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    verification_id: str = AuthField(min_length=8, max_length=4096)
+    code: str = AuthField(min_length=4, max_length=12)
+    password: str = AuthField(min_length=1, max_length=256)
+    confirm_password: str = AuthField(min_length=1, max_length=256)
+
+
+class _CloudLoginBody(BaseModel):
+    """旧版「验证码即登录」的请求体。
+
+    这个类定义曾经丢失，只剩下面那个路由还在引用它：FastAPI 到注册路由时
+    才去解析注解，注解里的名字不存在 → 整个应用在导入阶段就抛
+    ``PydanticUserError``，所有测试和线上启动都会挂。补回定义是必须的。
+    """
+
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    verification_id: str = AuthField(min_length=8, max_length=4096)
+    code: str = AuthField(min_length=4, max_length=12)
+    password: str = AuthField(min_length=1, max_length=256)
+    confirm_password: str = AuthField(min_length=1, max_length=256)
+    # 兼容旧客户端：True 表示老用户、False 表示新用户、None 表示让服务端判定
+    existing_user: bool | None = None
+
+
+def _cloud_gate() -> None:
+    if _AUTH_MODE != "cloud":
+        raise HTTPException(404, "Not Found")
+    if not cloud_auth.configured():
+        raise HTTPException(503, "云端登录尚未配置完成，请稍后重试")
+
+
+def _same_origin(request: Request) -> bool:
+    """同源校验。
+
+    部署在反向代理后面时情况比本地复杂得多：
+    - ``Host`` 可能被代理改写成内网名（如 127.0.0.1:3000），拿它跟浏览器的
+      Origin 比一定对不上，会把正常用户挡在门外；
+    - 代理通常会用 ``X-Forwarded-Host`` 保留原始域名，这才是可信依据。
+
+    因此依次比对 Host、X-Forwarded-Host 与显式配置的
+    ``SRA_PUBLIC_ORIGIN``，任一命中即视为同站。
+    端口不参与比较：代理可能改写甚至删掉端口，域名相同才是关键。
+    """
+    origin = request.headers.get("origin")
+    if not origin:
+        return True  # 非浏览器发起（如健康检查），交给后续会话校验
+    from urllib.parse import urlsplit
+
+    try:
+        origin_host = (urlsplit(origin).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    if not origin_host:
+        return False
+
+    candidates: list[str] = []
+    for raw in (
+        request.headers.get("x-forwarded-host", ""),
+        request.headers.get("host", ""),
+        os.environ.get("SRA_PUBLIC_ORIGIN", ""),
+    ):
+        if not raw:
+            continue
+        # x-forwarded-host 可能是 "a.com, b.com" 或带协议的整条 URL
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "://" in part:
+                try:
+                    part = urlsplit(part).hostname or ""
+                except ValueError:
+                    continue
+            candidates.append(part.split(":", 1)[0].strip().lower())
+
+    return origin_host in {c for c in candidates if c}
+
+
+@app.post("/api/auth/send-code")
+def auth_send_code(body: _SendCodeBody, request: Request):
+    """发送邮箱验证码。返回是否需要新密码注册。
+
+    两种环境合流到这一个端点：cloud 走云端发真邮件，accounts（本机）没有
+    邮件通道，改为把码**直接回给前端显示**。
+
+    为什么本机也要走验证码这一步，而不是像原先那样整行隐藏、提交空字段：
+    隐藏掉等于本机永远走不到「发码 → 错码 → 过期 → 重发」这些分支，注册
+    流程只有等真上线才会被验证。合流之后两边跑的是同一套校验代码，区别
+    只在码的来源；本机改注册逻辑时不会因为「少走了一条路」而漏测。
+    """
+    if _AUTH_MODE == "accounts":
+        return _send_local_code(body, request)
+    _cloud_gate()
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    remote = request.client.host if request.client else "unknown"
+    if not _ACCOUNT_STORE.allow_code_attempt(remote):
+        raise HTTPException(429, "验证码发送过于频繁，请 1 分钟后再试",
+                            headers={"Retry-After": "60"})
+    if not _ACCOUNT_STORE.allow_code_for_email(email):
+        raise HTTPException(429, "该邮箱刚刚发过验证码，请 1 分钟后再试",
+                            headers={"Retry-After": "60"})
+    try:
+        verification_id, existing = cloud_auth.send_code(email)
+    except cloud_auth.CloudAuthError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    return {"verification_id": verification_id, "existing_user": existing,
+            "message": "验证码已发送，请查收邮箱。" if not existing
+                       else "验证码已发送。该邮箱已注册，登录即可。"}
+
+
+def _send_local_code(body, request: Request):
+    """本机（accounts 模式）签发验证码：不投递，直接回给前端。
+
+    三个安全前提，缺一不可：
+      1. 只在 accounts 模式生效——cloud 模式必须走真邮件，否则线上会出现
+         「验证码直接显示在页面上」这种任何人都能注册的洞。
+      2. 必须允许本机注册（SRA_ALLOW_LOCAL_REGISTRATION=1 且来源在回环）,
+         否则等于把发码能力开给整个内网。
+      3. 同邮箱/同来源限流照旧，避免被当成枚举邮箱的工具。
+    """
+    if _AUTH_MODE != "accounts":
+        raise HTTPException(404, "Not Found")
+    if not _registration_allowed(request):
+        raise HTTPException(403, "当前环境未开放自助注册，请让管理员开通账号。")
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    remote = request.client.host if request.client else "unknown"
+    if not _ACCOUNT_STORE.allow_code_attempt(remote):
+        raise HTTPException(429, "验证码发送过于频繁，请 1 分钟后再试",
+                            headers={"Retry-After": "60"})
+    if not _ACCOUNT_STORE.allow_code_for_email(email):
+        raise HTTPException(429, "该邮箱刚刚发过验证码，请 1 分钟后再试",
+                            headers={"Retry-After": "60"})
+    # 邮箱已经存在时提前告知，和云端「也发码但提示已注册」的口径一致：
+    # 本机没有账号枚举顾虑，直接说清楚能省用户一整趟流程。
+    existing = _ACCOUNT_STORE.cloud_user(email) is not None
+    verification_id, code = _ACCOUNT_STORE.issue_local_code(email, "login")
+    logger.info("本机验证码已签发 email=%s id=%s", email, verification_id)
+    return {"verification_id": verification_id, "existing_user": existing,
+            # 明文 code 只在这一条响应里出现。前端必须显示它——本机没有邮件，
+            # 不显示就没人知道这串数字是什么。
+            "code": code,
+            "message": "该邮箱已注册，可切回上一栏直接添加。" if existing
+                       else "本机验证码已生成，请填入下方输入框。"}
+
+
+@app.post("/api/auth/send-reset-code")
+def auth_send_reset_code(body: _SendCodeBody, request: Request):
+    """忘记密码：发一封用途为 PASSWORD_RESET 的验证码。"""
+    _cloud_gate()
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    remote = request.client.host if request.client else "unknown"
+    if not _ACCOUNT_STORE.allow_code_attempt(remote):
+        raise HTTPException(429, "验证码发送过于频繁，请 1 分钟后再试",
+                            headers={"Retry-After": "60"})
+    if not _ACCOUNT_STORE.allow_code_for_email(email):
+        raise HTTPException(429, "该邮箱刚刚发过验证码，请 1 分钟后再试",
+                            headers={"Retry-After": "60"})
+    try:
+        verification_id, existing = cloud_auth.send_reset_code(email)
+    except cloud_auth.CloudAuthError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    if not existing:
+        # send_reset_code 只在成功拿到 verification_id 时才走到这里，
+        # existing=False 说明上游收下了请求但这个邮箱没注册过。
+        return {"verification_id": verification_id, "existing_user": False,
+                "message": "该邮箱还没有注册，请切换到「立即注册」。"}
+    return {"verification_id": verification_id, "existing_user": True,
+            "message": "验证码已发送，请查收邮箱后设置新密码。"}
+
+
+def _cloud_account(session, email: str) -> dict:
+    """把云端会话落成本地账号、发放初始科研点、镜像到云数据库。
+
+    只做「账号数据」这一层，**不碰 cookie**——下发会话有三种收尾方式
+    （登录页登录、登录页注册、设置内注册），cookie 那一步各不相同：
+    后两种还要把原来的账号压进切换列表，混在一起写会让这个函数
+    同时关心数据和多账号状态。
+    """
+    try:
+        local_user = _ACCOUNT_STORE.upsert_cloud_user(session.user.user_id, email)
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from None
+    if local_user["disabled"]:
+        raise HTTPException(403, "该账号已被停用")
+    # 管理员引导：云端模式下本地账号库是空的，谁都没有 is_admin，
+    # 管理后台就永远进不去。这里按配置的邮箱补一次，幂等——
+    # 已经是的不会重复写，取消授权的也只在下次登录时按配置重授，
+    # 所以线上要撤权应当改 SRA_ADMIN_EMAILS 而不是只点按钮。
+    try:
+        _apply_admin_emails(local_user["id"], local_user["email"])
+    except Exception:  # noqa: BLE001 - 授管理员失败不该阻断登录
+        logger.warning("管理员引导失败 user=%s", local_user["id"], exc_info=True)
+    # 新用户在这里就拿到初始科研点，进站即可用，不必等第一次调用才发放。
+    try:
+        _ACCOUNT_STORE.ensure_credits(local_user["id"], _CONFIG.llm.initial_credits)
+    except Exception:  # noqa: BLE001 - 发点失败不该阻断登录
+        logger.warning("初始科研点发放失败 user=%s", local_user["id"], exc_info=True)
+    # 账号镜像到云数据库；失败只记日志，不影响本次登录。
+    cloud_sync.upsert_account(local_user["id"], local_user["email"])
+    return local_user
+
+
+def _establish_cloud_session(session, email: str, response: Response) -> dict:
+    """把云端会话落到本地并下发 cookie。登录/注册/重置三处共用。"""
+    local_user = _cloud_account(session, email)
+    local_token, csrf = _ACCOUNT_STORE.open_session(local_user["id"])
+    response.set_cookie("sra_session", local_token, max_age=SESSION_SECONDS,
+                        httponly=True, secure=True, samesite="lax", path="/")
+    return {"user": {"id": local_user["id"], "email": local_user["email"],
+                     "email_verified": True},
+            "csrf_token": csrf}
+
+
+@app.post("/api/auth/login-password")
+def auth_login_password(body: _PasswordLoginBody, request: Request, response: Response):
+    """登录页：邮箱 + 密码。密码校验完全交给云端，本地不接触密码材料。"""
+    _cloud_gate()
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    remote = request.client.host if request.client else "unknown"
+    if not _ACCOUNT_STORE.allow_login_attempt(remote, email):
+        raise HTTPException(429, "登录尝试过于频繁，请 15 分钟后再试",
+                            headers={"Retry-After": "900"})
+    try:
+        session = cloud_auth.sign_in_with_password(email, body.password)
+    except cloud_auth.CloudAuthError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    return _establish_cloud_session(session, email, response)
 
 
 @app.post("/api/auth/register", status_code=201)
-def auth_register(body: _RegisterBody, request: Request):
+async def auth_register_cloud(request: Request, response: Response):
+    """注册。两种模式共用一个 URL，按模式决定体字段与校验方式。
+
+    - cloud：验证码证明邮箱归属 + 设置密码，建号后直接登录。
+    - accounts：本机注册，只有邮箱和密码（本地没有发码通道）。
+      **不能要求验证码**——本地压根发不出码，等于把注册入口焊死。
+      注册完不自动建会话，按原契约让用户用刚设的密码登录。
+
+    为什么合并成一个端点：早期只有 accounts 模式时 ``/api/auth/register``
+    就是本机注册；接入云端后它被改成 cloud 专用，本机注册另起名
+    ``/api/auth/register-local``，但前端和既有测试都还在打 ``/register``。
+    结果是本地注册整条链路 404/422。URL 是外部契约，这里按模式分流，
+    而不是让调用方去猜该打哪个地址。
+    """
+    # 两种模式字段不同，所以不用 FastAPI 的自动 body 绑定（union 会解析错），
+    # 这里自己取 JSON 再按模式选模型校验。
+    try:
+        raw = await request.json()
+    except Exception:  # noqa: BLE001 - 非法 JSON 与空体都按参数错误处理
+        raise HTTPException(422, "请求体格式不正确") from None
+    if not isinstance(raw, dict):
+        raise HTTPException(422, "请求体格式不正确")
+    if _AUTH_MODE == "accounts":
+        try:
+            local_body = _LocalRegisterBody.model_validate(raw)
+        except ValidationError as exc:
+            raise HTTPException(422, _register_error(exc)) from None
+        return _register_local_account(local_body, request)
+    _cloud_gate()
+    try:
+        body = _RegisterBody.model_validate(raw)
+    except ValidationError as exc:
+        raise HTTPException(422, _register_error(exc)) from None
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if body.password != body.confirm_password:
+        raise HTTPException(422, "两次密码不一致，请重新核对")
+    try:
+        validate_password(body.password)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    try:
+        token = cloud_auth.verify_code(body.verification_id, body.code)
+        session = cloud_auth.sign_up(email, token, body.password)
+    except cloud_auth.CloudAuthError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    return _establish_cloud_session(session, email, response)
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_password(body: _ResetBody, request: Request, response: Response):
+    """忘记密码：验证码换新密码，改完直接登录。"""
+    _cloud_gate()
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if body.password != body.confirm_password:
+        raise HTTPException(422, "两次密码不一致，请重新核对")
+    try:
+        validate_password(body.password)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    try:
+        token = cloud_auth.verify_code(body.verification_id, body.code)
+        session = cloud_auth.reset_password(email, token, body.password)
+    except cloud_auth.CloudAuthError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    return _establish_cloud_session(session, email, response)
+
+
+@app.post("/api/auth/cloud-login")
+def auth_cloud_login(body: _CloudLoginBody, request: Request, response: Response):
+    """旧版"验证码即登录"入口，保留兼容；新前端走 login-password / register。
+
+    cloud 模式下它等价于"验证码登录"，供已登录过、只是忘了密码前的过渡使用。
+    """
+    _cloud_gate()
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if body.password != body.confirm_password:
+        raise HTTPException(422, "两次密码不一致，请重新核对")
+    try:
+        token = cloud_auth.verify_code(body.verification_id, body.code)
+        existing = body.existing_user
+        if existing:
+            session = cloud_auth.sign_in(email, token)
+        elif existing is False:
+            validate_password(body.password)
+            session = cloud_auth.sign_up(email, token, body.password)
+        else:
+            local = _ACCOUNT_STORE.cloud_user(email)
+            if local is not None and not local["disabled"]:
+                session = cloud_auth.sign_in(email, token)
+            else:
+                validate_password(body.password)
+                session = cloud_auth.sign_up(email, token, body.password)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except cloud_auth.CloudAuthError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    return _establish_cloud_session(session, email, response)
+
+
+def _register_error(exc: ValidationError) -> str:
+    """把 pydantic 校验错误压成一句人话。
+
+    绝不回显输入值：注册请求体里有明文密码，Pydantic 默认错误结构
+    会把 input 原样带出来，直接透传到前端等于把密码打在响应里。
+    既有测试也明确断言过「响应里不能出现密码」。
+    """
+    errors = exc.errors()
+    if not errors:
+        return "提交的信息不完整"
+    first = errors[0]
+    field = ".".join(str(p) for p in first.get("loc", ()) if p != "body") or "字段"
+    kind = first.get("type", "")
+    if kind == "missing":
+        return f"缺少必填项：{field}"
+    if kind in {"string_too_short", "too_short"}:
+        return f"{field} 太短，请检查后重试"
+    if kind in {"string_too_long", "too_long"}:
+        return f"{field} 太长，请检查后重试"
+    if kind == "extra_forbidden":
+        return f"不支持的字段：{field}"
+    return f"{field} 格式不正确"
+
+
+def _register_local_account(body, request: Request):
+    """accounts 模式的本机注册实现，供 /register 与 /register-local 共用。"""
     if not _registration_allowed(request):
         raise HTTPException(404,"Not Found")
     remote = request.client.host if request.client else "unknown"
     if not _ACCOUNT_STORE.allow_registration_attempt(remote):
         raise HTTPException(429,"注册尝试过于频繁，请 15 分钟后再试",headers={"Retry-After":"900"})
-    if body.password != body.confirm_password:
+    # 两种模式共用端点后，body 可能是 cloud 版（带 verification_id / code）。
+    # 本机注册不碰验证码，只取需要的三个字段。
+    email = getattr(body, "email", "")
+    password = getattr(body, "password", "")
+    confirm = getattr(body, "confirm_password", "")
+    if password != confirm:
         raise HTTPException(422,"两次密码不一致，请重新核对")
     try:
-        _ACCOUNT_STORE.create_user(body.email,body.password)
+        _ACCOUNT_STORE.create_user(email, password)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None
     except sqlite3.IntegrityError:
@@ -4077,20 +4696,783 @@ def auth_register(body: _RegisterBody, request: Request):
     return {"created":True,"email_verified":False,"message":"注册成功，邮箱尚未验证。请使用刚设置的密码登录。"}
 
 
+@app.post("/api/auth/register-local", status_code=201)
+def auth_register_local(body: _LocalRegisterBody, request: Request):
+    """accounts 模式本机注册的历史别名。
+
+    新前端统一打 /api/auth/register，这个地址保留是因为已发出的页面
+    （以及离线校验过的旧版本）可能还在用它，删掉会让那些标签页突然报错。
+    """
+    return _register_local_account(body, request)
+
+
 def _auth_view(row):
     return {"user": {"id": row["id"], "email": row["email"],
-                     "email_verified": False},
+                     "email_verified": bool(row["email_verified"]),
+                     # 前端据此决定是否显示管理入口。真正的权限判定在服务端，
+                     # 这里只是别让普通用户看到点不动的按钮。
+                     "is_admin": _ACCOUNT_STORE.is_admin(row["id"])},
             "csrf_token": row["csrf_token"]}
 
 
 @app.get("/api/auth/me")
 def auth_me(request: Request):
-    if _AUTH_MODE != "accounts":
-        return {"mode": "local"}
+    if _AUTH_MODE in {"local", "public"}:
+        return {"mode": _AUTH_MODE}
     row = _ACCOUNT_STORE.session(request.cookies.get("sra_session"))
     if row is None:
         raise HTTPException(401, "请登录")
     return _auth_view(row)
+
+
+# ===== 科研点与模型 =====
+
+class _ChatBody(BaseModel):
+    """一次带计费的模型对话。"""
+
+    model_config = {"extra": "forbid"}
+    prompt: str = AuthField(min_length=1, max_length=200_000)
+    model: str = AuthField(default="", max_length=120)
+    system: str = AuthField(default="", max_length=20_000)
+    max_tokens: int = Field(default=2048, ge=64, le=32768)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    # TokenDance 会话粘滞标识：同一会话多轮带同一个值，命中 prompt cache 时
+    # 输入按更低价格计费，直接延长用户那 20000 点。前端生成一次、整个会话复用；
+    # 格式不合法就当没传（少省一点钱，但不会让对话失败）。
+    session_id: str = AuthField(default="", max_length=128)
+
+
+class _UserKeyBody(BaseModel):
+    """用户粘贴自己的 TokenDance key。"""
+
+    model_config = {"extra": "forbid"}
+    key: str = AuthField(min_length=16, max_length=512)
+    label: str = AuthField(default="", max_length=60)
+
+
+def _billing_user() -> str:
+    """取当前登录用户；本地/公开模式没有账号体系，直接拒绝计费接口。"""
+    if not _needs_login():
+        raise HTTPException(404, "Not Found")
+    return _active_user()
+
+
+def _credit_summary(user_id: str) -> dict:
+    from core.llm.tokendance_catalog import credits_to_cny, micro_to_credits
+
+    balance = _ACCOUNT_STORE.ensure_credits(user_id, _CONFIG.llm.initial_credits)
+    record = _ACCOUNT_STORE.user_key(user_id)
+    has_own_key = bool(record and record.get("provider") == "tokendance")
+    return {
+        "balance": balance,
+        "initial": _CONFIG.llm.initial_credits,
+        # 从流水累计，而不是用初始值减余额：中间可能有补发、退款、人工加点，
+        # 用减法算出来的「已用」会把这些也算成消耗，数字对不上。
+        "used": _ACCOUNT_STORE.credits_spent(user_id),
+        # 折算成元，让「还剩多少点」有个真实价格感（不是虚数分数）
+        "balance_cny": credits_to_cny(balance),
+        "initial_cny": credits_to_cny(_CONFIG.llm.initial_credits),
+        "micro_per_credit": 100,
+        # 自带 key 时消耗走用户自己的 TokenDance 余额，本站点数不再减少
+        "billing_mode": "own_key" if has_own_key else "site",
+        "own_key": ({"label": record.get("label") or "",
+                     "created_at": int(record.get("created_at") or 0)}
+                    if has_own_key else None),
+    }
+
+
+@app.get("/api/credits")
+def get_credits():
+    """当前用户的科研点余额与计费模式。"""
+    return _credit_summary(_billing_user())
+
+
+@app.get("/api/credits/usage")
+def get_credit_usage(limit: int = 30):
+    """近期的科研点流水，供用户自查消耗去向。"""
+    user_id = _billing_user()
+    rows = _ACCOUNT_STORE.credit_usage(user_id, min(max(int(limit), 1), 100))
+    return {"items": rows}
+
+
+@app.get("/api/models")
+def get_models():
+    """可选模型清单。未配置任何模型凭据时 ``available`` 为 False。
+
+    ``auto`` 是前端列表里的置顶项，不是一个真实模型：用户选中它时后端
+    会按「上下文装得下 + 本次最便宜」现挑一个（见 ``resolve_auto``）。
+    这里把它的展示信息一并发给前端，免得前端硬编码一份文案。
+    """
+    from core.llm import tokendance_catalog
+
+    has_site_key = bool(os.environ.get(_CONFIG.llm.tokendance_api_key_env)
+                        or os.environ.get(_CONFIG.llm.deepseek_api_key_env)
+                        or os.environ.get(_CONFIG.llm.openai_api_key_env))
+    return {
+        "models": tokendance_catalog.as_public_list(),
+        "default": tokendance_catalog.DEFAULT_MODEL_ID,
+        "tiers": tokendance_catalog.TIER_LABELS,
+        "available": has_site_key,
+        # 「自动」项的元信息。label/note 放后端是因为文案要和选择策略
+        # 保持一致——策略改了文案却没改，用户会被一句过时的说明误导。
+        #
+        # 说明里刻意**不提具体模型名**：用户不需要知道后端锁的是哪两个，
+        # 只需要知道「不会给你最便宜的小模型」。写死名字的话，以后换候选池
+        # 就得同步改文案，而漏改的代价是用户按一段过时的话做判断。
+        "auto": {
+            "id": tokendance_catalog.AUTO_MODEL_ID,
+            "label": "自动",
+            "note": "基于任务调用最适配模型",
+            "falls_back_to": tokendance_catalog.DEFAULT_MODEL_ID,
+        },
+    }
+
+
+@app.post("/api/chat")
+def post_chat(body: _ChatBody):
+    """带科研点计费的模型对话。
+
+    这是「用户自己点一下就要花一次钱」的入口，所以三件事必须成立：
+    预检余额、按实结算、失败退款——都在 ``core.llm.billing`` 里完成。
+    """
+    from core.llm import billing
+    from core.llm.base import LLMGatewayError
+
+    user_id = _billing_user()
+    try:
+        text, charge = billing.invoke(
+            store=_ACCOUNT_STORE, user_id=user_id, config=_CONFIG,
+            model_id=body.model or None,
+            prompt=body.prompt,
+            system=body.system or None,
+            max_tokens=body.max_tokens,
+            temperature=body.temperature,
+            session_id=body.session_id or None,
+        )
+    except billing.InsufficientCredits as exc:
+        raise HTTPException(402, str(exc),
+                            headers={"X-SRA-Credits-Balance": str(exc.balance),
+                                     "X-SRA-Credits-Needed": str(exc.needed)}) from None
+    except billing.ModelUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    except LLMGatewayError as exc:
+        # 网关明确说了失败原因（余额不足 / 密钥失效 / 周期额度用尽），
+        # 这三种都要用户动手才能恢复，跟"服务临时抽风"分开告知。
+        # 头部把动作代号带出去，前端据此渲染充值 / 重新授权按钮，而不是"稍后重试"。
+        logger.warning("网关拒绝调用 user=%s action=%s", user_id, exc.recovery_action)
+        raise HTTPException(
+            502, str(exc),
+            headers={"X-SRA-Recovery-Action": exc.recovery_action or ""},
+        ) from None
+    except Exception as exc:  # noqa: BLE001 - 上游错误统一转成可读提示
+        logger.warning("模型调用失败 user=%s", user_id, exc_info=True)
+        raise HTTPException(502, "模型调用失败，科研点已退回，请稍后重试") from None
+    return {
+        "text": text,
+        "model": charge.model,
+        "credits": charge.credits,
+        "balance": charge.balance,
+        "billing_mode": "own_key" if charge.used_user_key else "site",
+        "usage": {"prompt_tokens": charge.prompt_tokens,
+                  "completion_tokens": charge.completion_tokens},
+    }
+
+
+@app.post("/api/credits/key")
+def put_user_key(body: _UserKeyBody):
+    """保存用户自带的 TokenDance key（加密存储，不回显明文）。"""
+    from core import user_secrets
+
+    user_id = _billing_user()
+    key = body.key.strip()
+    if not key.startswith("sk-"):
+        raise HTTPException(422, "这看起来不是 TokenDance 的 API Key（应以 sk- 开头）")
+    try:
+        sealed = user_secrets.seal(key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    _ACCOUNT_STORE.save_user_key(user_id, "tokendance", sealed, body.label.strip())
+    return {"ok": True, "own_key": {"label": body.label.strip(), "masked": user_secrets.mask(key)},
+            "billing_mode": "own_key"}
+
+
+@app.delete("/api/credits/key")
+def delete_user_key():
+    """移除自带 key，回退到站点共享额度。"""
+    user_id = _billing_user()
+    _ACCOUNT_STORE.delete_user_key(user_id)
+    return {"ok": True, "billing_mode": "site"}
+
+
+@app.post("/api/credits/key/verify")
+def verify_user_key():
+    """用已保存的 key 查一次 TokenDance 余额，确认它还有效。"""
+    from core.llm import billing, tokendance_client
+
+    user_id = _billing_user()
+    secret = billing._user_key_secret(_ACCOUNT_STORE, user_id)
+    if not secret:
+        raise HTTPException(404, "尚未保存自带的 key")
+    try:
+        info = tokendance_client.fetch_balance(_CONFIG.llm.tokendance_portal_base, secret)
+    except tokendance_client.TokenDanceError as exc:
+        raise HTTPException(400 if (exc.status == 401 or exc.status == 403) else 502,
+                            str(exc)) from None
+    return {"ok": True,
+            "balance_cny": round(info["balance_cny"], 2),
+            "used_cny": round(info["used_cny"], 2)}
+
+
+# ===== TokenDance 深度接入：OAuth 授权 / 密钥状态 / 用量对账 / 站内充值 =====
+
+
+def _own_key_or_404() -> str:
+    """取当前用户已保存的明文 key；没有就 404。
+
+    这些接口都要求「用户已经接入自己的 key」——它们查的是**用户自己账户**
+    的余额和限额，站点共享 key 的余额跟这几位用户没关系。
+    """
+    from core.llm import billing
+
+    secret = billing._user_key_secret(_ACCOUNT_STORE, _billing_user())
+    if not secret:
+        raise HTTPException(404, "尚未保存自带的 TokenDance 密钥")
+    return secret
+
+
+def _callback_base(request: Request | None = None) -> str:
+    """OAuth 回调地址的站点根。
+
+    优先用显式配置（``SRA_PUBLIC_BASE_URL``），因为反向代理后面
+    ``request.base_url`` 可能拿到内网地址，用户在浏览器里根本回不来。
+    没配就依次回落到代理转发头、再回落到请求自身的 origin——
+    本地开发、直连部署、反代部署三种情况都能拿到对外的地址。
+    """
+    configured = (os.environ.get("SRA_PUBLIC_BASE_URL") or "").strip()
+    if configured:
+        return configured.rstrip("/")
+    if request is None:
+        return ""
+    # 反代场景：X-Forwarded-* 才是浏览器实际访问的协议和域名
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if host:
+        return f"{proto or request.url.scheme}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
+class _OAuthStartBody(BaseModel):
+    """发起 OAuth 授权。"""
+
+    model_config = {"extra": "forbid"}
+    # 密钥名字，会显示在用户的 TokenDance「API 密钥」页，也是授权页上的应用名
+    key_name: str = AuthField(default="", max_length=60)
+    # 有效期：1-hour / 1-day / 7-days / 30-days / 90-days / 180-days / 1-year / never
+    expiration: str = AuthField(default="never", max_length=20)
+
+
+class _OAuthExchangeBody(BaseModel):
+    """用授权码换 key。headless 模式下用户手动粘贴授权码。"""
+
+    model_config = {"extra": "forbid"}
+    code: str = AuthField(min_length=8, max_length=1024)
+    state: str = AuthField(default="", max_length=128)
+    key_name: str = AuthField(default="", max_length=60)
+
+
+@app.post("/api/credits/oauth/start")
+def start_oauth(body: _OAuthStartBody, request: Request):
+    """第一步：生成 PKCE 参数并返回授权页地址。
+
+    ``code_verifier`` 只存服务端（按 state 索引），**绝不回给前端**——
+    否则前端 JS 就能自己完成交换，等于把用户的钱包交给浏览器。
+    """
+    from core.llm import tokendance_client
+
+    user_id = _billing_user()
+    verifier = tokendance_client.new_verifier()
+    challenge = tokendance_client.challenge_for(verifier)
+    state = secrets.token_urlsafe(18)
+    _ACCOUNT_STORE.stash_pkce(
+        state, user_id, verifier,
+        tokendance_client.now_ts() + tokendance_client.PKCE_TTL_SECONDS,
+    )
+
+    expiration = body.expiration if body.expiration in {
+        "1-hour", "1-day", "7-days", "30-days", "90-days", "180-days", "1-year", "never",
+    } else "never"
+    callback = f"{_callback_base(request) or str(request.base_url).rstrip('/')}/oauth/callback"
+    # 本地回环地址允许 http，线上必须 https——和网关的要求一致，
+    # 这里不做强制跳转，交给用户在浏览器里看到网关的提示。
+    url = tokendance_client.build_authorize_url(
+        auth_url=_CONFIG.llm.tokendance_auth_url,
+        callback_url=callback,
+        challenge=challenge,
+        key_name=body.key_name or "Traily 研迹",
+        state=state,
+        expiration=expiration,
+    )
+    return {"authorize_url": url, "state": state, "callback_url": callback,
+            "expires_in": tokendance_client.PKCE_TTL_SECONDS}
+
+
+@app.post("/api/credits/oauth/exchange")
+def exchange_oauth(body: _OAuthExchangeBody):
+    """第二步：用授权码 + 服务端保存的 verifier 换 key，加密落库。
+
+    前端只拿到「成功 / 失败」，拿不到明文 key。授权码 10 分钟有效、
+    且只能交换一次，所以这里不缓存、失败就要求重新发起授权。
+    """
+    from core import user_secrets
+    from core.llm import tokendance_client
+
+    user_id = _billing_user()
+    if not body.state:
+        raise HTTPException(422, "缺少 state，请从授权页重新发起")
+    verifier = _ACCOUNT_STORE.take_pkce(body.state, user_id)
+    if not verifier:
+        raise HTTPException(422, "授权会话已过期或已使用，请重新发起授权")
+
+    try:
+        key = tokendance_client.exchange_code(
+            _CONFIG.llm.tokendance_portal_base, code=body.code, verifier=verifier,
+        )
+    except tokendance_client.TokenDanceError as exc:
+        # 403 = 授权码无效/过期/已用过，或 verifier 不匹配。都要重新授权。
+        raise HTTPException(400 if exc.status in (400, 401, 403) else 502, str(exc)) from None
+
+    try:
+        sealed = user_secrets.seal(key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    label = body.key_name.strip() or "OAuth 授权"
+    _ACCOUNT_STORE.save_user_key(user_id, "tokendance", sealed, label)
+    return {"ok": True, "masked": user_secrets.mask(key), "billing_mode": "own_key"}
+
+
+@app.get("/api/credits/key/info")
+def get_key_info():
+    """当前密钥的名称、消费限额、有效期与实际 RPM 上限。
+
+    余额接口看不出「这把 key 自己的周期限额」，只有这个接口能回答
+    「我这把 key 是不是快到期了 / 本周还剩多少额度」。
+    """
+    from core.llm import tokendance_client
+
+    secret = _own_key_or_404()
+    try:
+        return tokendance_client.fetch_key_info(_CONFIG.llm.tokendance_portal_base, secret)
+    except tokendance_client.TokenDanceError as exc:
+        raise HTTPException(400 if exc.status in (401, 403) else 502, str(exc)) from None
+
+
+@app.get("/api/credits/key/balance")
+def get_key_balance():
+    """TokenDance 账户余额（元），供抽屉里展示真实钱包状态。"""
+    from core.llm import tokendance_client
+
+    secret = _own_key_or_404()
+    try:
+        return tokendance_client.fetch_balance(_CONFIG.llm.tokendance_portal_base, secret)
+    except tokendance_client.TokenDanceError as exc:
+        raise HTTPException(400 if exc.status in (401, 403) else 502, str(exc)) from None
+
+
+@app.get("/api/credits/key/usage")
+def get_key_usage(limit: int = 20, window: str = "7d"):
+    """TokenDance 侧的真实调用记录，用来和本站科研点流水对账。
+
+    刻意不在每次对话后自动回查：这个接口同一用户 **1 秒 1 次** 限流，
+    连着翻页必定 429。所以只在用户点「对账」时拉一页，单次拉满，
+    不做自动分页。
+    """
+    from core.llm import tokendance_client
+
+    secret = _own_key_or_404()
+    try:
+        items = tokendance_client.fetch_usage(
+            _CONFIG.llm.tokendance_portal_base, secret,
+            limit=min(max(int(limit), 1), 100), window=window,
+        )
+    except tokendance_client.TokenDanceError as exc:
+        raise HTTPException(429 if exc.status == 429 else
+                            (400 if exc.status in (401, 403) else 502), str(exc)) from None
+    total = sum(item["cost_cny"] for item in items)
+    return {"items": items, "total_cny": round(total, 6),
+            "window": window, "count": len(items)}
+
+
+class _TopUpBody(BaseModel):
+    """发起充值。``amount`` 是整数元。"""
+
+    model_config = {"extra": "forbid"}
+    amount: int = AuthField(ge=1, le=100_000)
+
+
+@app.post("/api/credits/topup")
+def create_topup(body: _TopUpBody):
+    """创建 TokenDance 充值会话。
+
+    钱进的是**用户自己的 TokenDance 账户**，本站不经手资金——
+    这一点必须让用户看清楚，否则会以为是在给本站充值。
+    """
+    from core.llm import tokendance_client
+
+    secret = _own_key_or_404()
+    try:
+        session = tokendance_client.create_payment_session(
+            _CONFIG.llm.tokendance_portal_base, secret, body.amount,
+        )
+    except tokendance_client.TokenDanceError as exc:
+        raise HTTPException(400 if exc.status in (400, 401, 403) else 502, str(exc)) from None
+    return {"session": session, "notice": "充值进入你自己的 TokenDance 账户，本站不经手资金"}
+
+
+@app.get("/api/credits/topup/{session_id}")
+def poll_topup(session_id: str, status_url: str = ""):
+    """查询支付状态。状态变为 ``paid`` 才算真的到账。
+
+    唤起支付宝、用户返回页面都不代表支付成功——必须靠这个接口确认。
+    ``status_url`` 由前端从创建响应里带回来；服务端会校验它必须指向
+    TokenDance 开放平台，避免被当成任意 URL 的代理。
+    """
+    from core.llm import tokendance_client
+
+    secret = _own_key_or_404()
+    if not status_url:
+        status_url = f"{_CONFIG.llm.tokendance_portal_base}/payment/sessions/{session_id}"
+    try:
+        return tokendance_client.fetch_payment_status(
+            _CONFIG.llm.tokendance_portal_base, secret, status_url,
+        )
+    except tokendance_client.TokenDanceError as exc:
+        raise HTTPException(400 if exc.status in (400, 401, 403) else 502, str(exc)) from None
+
+
+
+# ===== 多账号快速切换 =====
+#
+# 设计前提：**令牌不经过 JavaScript**。
+#
+# 备选方案是在 localStorage 里存每个账号的 session token，切换时由前端
+# 塞进请求头。那个方案被否掉了：localStorage 一旦有 XSS 就是明文可读，
+# 等于把用户所有登录过的账号拱手让人。这里改用一组 httpOnly cookie——
+# 浏览器自动携带，JS 读不到，XSS 也偷不走。
+#
+# 结构：
+#   sra_session  = 当前生效的会话（沿用既有名字，中间件只认它）
+#   sra_switch   = 备用账号的令牌列表，"token|token|..."（最多 3 个）
+#
+# 切换 = 把 sra_session 压进 sra_switch、把要切的那个取出来当 sra_session。
+# 整个过程中危险的动作只有一步（换 cookie），不需要客户端碰任何令牌。
+_SWITCH_COOKIE = "sra_switch"
+_SWITCH_MAX = 3   # 含当前账号最多 4 个；再多就超出「顺手切一下」的用途了
+
+
+def _switch_cookie_kwargs() -> dict:
+    """备用账号 cookie 的属性。必须和 sra_session 完全一致，
+    否则会出现「当前账号被清掉了、备用账号还留着」这种半截状态。"""
+    secure = os.environ.get("SRA_AUTH_INSECURE_HTTP") != "1"
+    return {"max_age": SESSION_SECONDS, "httponly": True,
+            "secure": secure, "samesite": "lax", "path": "/"}
+
+
+def _read_switch_tokens(request: Request) -> list[str]:
+    raw = request.cookies.get(_SWITCH_COOKIE, "")
+    return [t for t in raw.split("|") if t]
+
+
+def _write_switch_tokens(response: Response, tokens: list[str]) -> None:
+    tokens = tokens[:_SWITCH_MAX]
+    if not tokens:
+        response.delete_cookie(_SWITCH_COOKIE, path="/", samesite="lax")
+        return
+    response.set_cookie(_SWITCH_COOKIE, "|".join(tokens), **_switch_cookie_kwargs())
+
+
+def _clear_switch_cookie(response: Response) -> None:
+    response.delete_cookie(_SWITCH_COOKIE, path="/", samesite="lax")
+
+
+def _switch_candidates(request: Request) -> list[dict]:
+    """备用账号的对外视图（只给邮箱，不给任何令牌）。"""
+    out = []
+    for token in _read_switch_tokens(request):
+        row = _ACCOUNT_STORE.session(token)
+        if row is None:
+            continue   # 已过期或被撤销：静默跳过，切回来时会自然少一个
+        out.append({"email": row["email"],
+                    "is_admin": _ACCOUNT_STORE.is_admin(row["id"])})
+    return out
+
+
+@app.get("/api/auth/accounts")
+def auth_accounts(request: Request):
+    """当前账号 + 可一键切回去的其它账号。
+
+    只返回邮箱，不返回任何令牌——前端拿不到令牌也就不可能泄露它们。
+    """
+    if _AUTH_MODE not in {"accounts", "cloud"}:
+        raise HTTPException(404, "Not Found")
+    row = _ACCOUNT_STORE.session(request.cookies.get("sra_session"))
+    if row is None:
+        raise HTTPException(401, "请登录")
+    return {"current": {"email": row["email"],
+                        "is_admin": _ACCOUNT_STORE.is_admin(row["id"])},
+            # 认证模式：前端据此决定注册弹窗要不要显示「邮箱验证码」那一行。
+            "mode": _AUTH_MODE,
+            # 注册要不要过验证码，以及码从哪来：
+            #   cloud   → 云端发邮件，用户去邮箱抄
+            #   accounts→ 本机签发，码直接显示在弹窗上（没有邮件通道）
+            # 两种环境都要验证码，差别只在「码怎么拿到」。前端按这个值决定
+            # 提示文案，不再靠 mode 猜——猜错会让用户对着一个不存在的邮箱等码。
+            "code_channel": "email" if _AUTH_MODE == "cloud" else "inline",
+            # 前端据此决定「还没有账号？去注册」那行显示与否。
+            "can_register": _registration_allowed(request),
+            "others": _switch_candidates(request)}
+
+
+class _AddAccountBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    password: str = AuthField(min_length=1, max_length=256)
+
+
+@app.post("/api/auth/accounts/add")
+def auth_accounts_add(body: _AddAccountBody, request: Request, response: Response):
+    """在当前账号之外再加一个账号，加完自动切过去。
+
+    语义上等价于「登录另一个账号，但把当前这个记下来」。所以这里：
+    1. 先校验新账号的密码（走与正常登录完全相同的限流和校验）；
+    2. 把当前 sra_session 压进备用列表；
+    3. 新会话设为 sra_session。
+    """
+    if _AUTH_MODE != "accounts":
+        raise HTTPException(404, "Not Found")
+    current = _ACCOUNT_STORE.session(request.cookies.get("sra_session"))
+    if current is None:
+        raise HTTPException(401, "请先登录")
+    remote = request.client.host if request.client else "unknown"
+    try:
+        result = _ACCOUNT_STORE.login(body.email, body.password, remote)
+    except LoginThrottled as exc:
+        raise HTTPException(429, "登录暂时受限",
+                            headers={"Retry-After": str(exc.retry_after)}) from None
+    if result is None:
+        raise HTTPException(401, "账号或密码不正确。")
+    token, csrf, user = result
+    if user["id"] == current["id"]:
+        # 同一个账号重复添加：没必要留两份，直接把新会话设为当前即可
+        _ACCOUNT_STORE.logout(request.cookies.get("sra_session"))
+    else:
+        # 把当前会话存进备用列表（去重、限长）
+        old = request.cookies.get("sra_session", "")
+        keep = [t for t in _read_switch_tokens(request) if t != old]
+        if old:
+            keep.insert(0, old)
+        _write_switch_tokens(response, keep)
+    response.set_cookie("sra_session", token, max_age=SESSION_SECONDS,
+                        httponly=True,
+                        secure=os.environ.get("SRA_AUTH_INSECURE_HTTP") != "1",
+                        samesite="lax", path="/")
+    return {"user": user, "csrf_token": csrf}
+
+
+class _AddAccountRegisterBody(BaseModel):
+    """在设置面板里新建一个账号（不是登录已有账号）。
+
+    和 ``_AddAccountBody`` 分开而不是加一个 ``create: bool`` 开关：
+    两条路的错误语义完全不同（一个错是「密码不对」，一个错是「邮箱被占了」），
+    合成一个端点会让前端拿到笼统的 401/422 去猜到底哪一步出了问题。
+    """
+
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    password: str = AuthField(min_length=1, max_length=256)
+    confirm_password: str = AuthField(min_length=1, max_length=256)
+    # 两种模式都要验证码，只是码的来源不同：cloud 由云端发邮件，accounts
+    # 由本机签发并直接显示在页面上。字段名保持一致，前端只改「码从哪来」，
+    # 不必记两套 payload 形状。
+    verification_id: str = AuthField(default="", max_length=4096)
+    code: str = AuthField(default="", max_length=12)
+
+
+def _finish_switch_to_account(request: Request, response: Response,
+                              user_id: str) -> tuple[str, str]:
+    """把新会话设为当前、把旧账号压进切换列表，返回 (token, csrf)。
+
+    「添加已有账号」「设置内注册」两条路共用这一段收尾。单独抽出来是因为
+    顺序一旦写错就会丢掉用户原来的账号入口——那是不可撤销的损失。
+    """
+    token, csrf = _ACCOUNT_STORE.open_session(user_id)
+    old = request.cookies.get("sra_session", "")
+    keep = [t for t in _read_switch_tokens(request) if t != old]
+    if old:
+        keep.insert(0, old)
+    _write_switch_tokens(response, keep)
+    response.set_cookie("sra_session", token, max_age=SESSION_SECONDS,
+                        httponly=True,
+                        secure=os.environ.get("SRA_AUTH_INSECURE_HTTP") != "1",
+                        samesite="lax", path="/")
+    return token, csrf
+
+
+@app.post("/api/auth/accounts/register", status_code=201)
+def auth_accounts_register(body: _AddAccountRegisterBody, request: Request,
+                           response: Response):
+    """新建一个账号并直接切过去，当前账号留在切换列表里。
+
+    为什么不复用 ``/api/auth/register``：那个是「登录页的注册」，语义是
+    「我现在没有账号，注册完开始用」，它不处理「把原来那个记下来」。
+    这里是从已登录状态出发的，注册完必须能一键盘切回去，否则用户在设置里
+    点注册就等于把自己当前账号挤掉了。
+
+    两种认证模式在这里合流，**且都要过验证码**：cloud 验云端发到邮箱的码，
+    accounts 验本机签发、直接显示在弹窗上的码。之所以不干脆让本机跳过验证码，
+    是因为那样本机永远走不到「错码 / 过期 / 已用过 / 超次」这些分支，注册
+    流程只能等真上线才被验证；两条路共用同一段校验之后，本机改注册逻辑
+    不会因为少测一条路而漏。
+    """
+    if _AUTH_MODE not in {"accounts", "cloud"}:
+        raise HTTPException(404, "Not Found")
+    current = _ACCOUNT_STORE.session(request.cookies.get("sra_session"))
+    if current is None:
+        raise HTTPException(401, "请先登录")
+    if body.password != body.confirm_password:
+        raise HTTPException(422, "两次密码不一致，请重新核对")
+    remote = request.client.host if request.client else "unknown"
+
+    if _AUTH_MODE == "cloud":
+        _cloud_gate()
+        if not _same_origin(request):
+            raise HTTPException(403, "跨站请求已拒绝")
+        try:
+            email = normalize_email(body.email)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        # 和登录页注册共用同一份「发码 / 验码」限流与校验口径，
+        # 不另设一套——否则从设置面板走就成了绕过限流的侧门。
+        if not body.verification_id or not body.code.strip():
+            raise HTTPException(422, "请先获取并填写邮箱验证码")
+        try:
+            validate_password(body.password)
+            token = cloud_auth.verify_code(body.verification_id, body.code.strip())
+            session = cloud_auth.sign_up(email, token, body.password)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except cloud_auth.CloudAuthError as exc:
+            raise HTTPException(exc.status, exc.message) from None
+        local_user = _cloud_account(session, email)
+        _, csrf = _finish_switch_to_account(request, response, local_user["id"])
+        return {"user": {"id": local_user["id"], "email": local_user["email"],
+                         "email_verified": True,
+                         "is_admin": _ACCOUNT_STORE.is_admin(local_user["id"])},
+                "csrf_token": csrf}
+
+    # ===== accounts 模式：本机账号库 =====
+    # 线上部署把 SRA_ALLOW_LOCAL_REGISTRATION 设成 0，这里必须挡住：
+    # 前端虽然会隐藏入口，但直接打接口是挡不住的。用 403 而不是 404，
+    # 因为「环境不允许」和「这接口不存在」对用户是两种不同的信息。
+    if not _registration_allowed(request):
+        raise HTTPException(403, "当前环境未开放自助注册，请让管理员开通账号。")
+    if not _same_origin(request):
+        raise HTTPException(403, "跨站请求已拒绝")
+    try:
+        email = normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    # 本机验证码同样必填。这个分支以前是跳过的，结果是两条注册路只有一条
+    # 被真实验证过；现在两边都要求验证码，本机就是线上流程的完整演练。
+    if not body.verification_id or not body.code.strip():
+        raise HTTPException(422, "请先获取并填写验证码")
+    try:
+        validated = _ACCOUNT_STORE.verify_local_code(body.verification_id, body.code.strip())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if validated != email:
+        # 拿 A 邮箱的码去注册 B 邮箱：验证码只证明「你拿到了发给 A 的码」，
+        # 不校验邮箱一致性就等于验证码可以被挪用到任意邮箱上。
+        raise HTTPException(422, "验证码与邮箱不匹配，请重新获取")
+    # 与登录页注册共用同一份限流计数：不然从设置面板走就成了绕过限流的侧门
+    if not _ACCOUNT_STORE.allow_registration_attempt(remote):
+        raise HTTPException(429, "注册尝试过于频繁，请 15 分钟后再试",
+                            headers={"Retry-After": "900"})
+    try:
+        user_id = _ACCOUNT_STORE.create_user(email, body.password)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except sqlite3.IntegrityError:
+        # 邮箱已存在是可预期的高频情况（用户以为自己没注册过），
+        # 给一句能自我纠正的话，而不是「无法注册」这种死胡同。
+        raise HTTPException(409, "这个邮箱已经注册过了，直接在上一栏输入密码添加即可。") from None
+    # 和登录页注册一致：建完号立刻发初始科研点，进站就能用
+    try:
+        _ACCOUNT_STORE.ensure_credits(user_id, _CONFIG.llm.initial_credits)
+    except Exception:  # noqa: BLE001 - 发点失败不该阻断注册
+        logger.warning("初始科研点发放失败 user=%s", user_id, exc_info=True)
+    _, csrf = _finish_switch_to_account(request, response, user_id)
+    return {"user": {"id": user_id, "email": email,
+                     # 本机验证码验过了邮箱，和云端注册的语义一致。
+                     # 原先这里是 False，因为那时本机根本没有验证这条路。
+                     "email_verified": True,
+                     "is_admin": False},
+            "csrf_token": csrf}
+
+
+class _SwitchBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    # 用邮箱而不是下标：列表是活的（有的会过期消失），下标会指错人
+    email: str = AuthField(min_length=3, max_length=254)
+
+
+@app.post("/api/auth/accounts/switch")
+def auth_accounts_switch(body: _SwitchBody, request: Request, response: Response):
+    """切到备用列表里的某个账号。当前账号会被压进列表，所以切过去还能切回来。"""
+    if _AUTH_MODE not in {"accounts", "cloud"}:
+        raise HTTPException(404, "Not Found")
+    target_email = normalize_email(body.email)
+    tokens = _read_switch_tokens(request)
+    hit_index, hit_row = None, None
+    for index, token in enumerate(tokens):
+        row = _ACCOUNT_STORE.session(token)
+        if row and row["email"] == target_email:
+            hit_index, hit_row = index, row
+            break
+    if hit_row is None:
+        raise HTTPException(404, "该账号的登录状态已失效，请重新添加。")
+    current_token = request.cookies.get("sra_session", "")
+    remaining = tokens[:hit_index] + tokens[hit_index + 1:]
+    if current_token:
+        remaining.insert(0, current_token)
+    _write_switch_tokens(response, remaining)
+    # 重新处理一次 cookie：httponly 已在 _write_switch_tokens 里设好
+    response.set_cookie("sra_session", tokens[hit_index], max_age=SESSION_SECONDS,
+                        httponly=True,
+                        secure=os.environ.get("SRA_AUTH_INSECURE_HTTP") != "1",
+                        samesite="lax", path="/")
+    return {"user": {"id": hit_row["id"], "email": hit_row["email"],
+                     "email_verified": bool(hit_row["email_verified"]),
+                     "is_admin": _ACCOUNT_STORE.is_admin(hit_row["id"])},
+            "csrf_token": hit_row["csrf_token"]}
+
+
+@app.post("/api/auth/accounts/forget")
+def auth_accounts_forget(body: _SwitchBody, request: Request, response: Response):
+    """从列表里移除一个备用账号（不是当前账号）。"""
+    if _AUTH_MODE not in {"accounts", "cloud"}:
+        raise HTTPException(404, "Not Found")
+    target_email = normalize_email(body.email)
+    tokens = _read_switch_tokens(request)
+    keep = []
+    for token in tokens:
+        row = _ACCOUNT_STORE.session(token)
+        if row and row["email"] == target_email:
+            # 顺手吊销掉，不然这个 token 会一直活到自然过期
+            _ACCOUNT_STORE.logout(token)
+            continue
+        keep.append(token)
+    _write_switch_tokens(response, keep)
+    return {"ok": True}
 
 
 @app.post("/api/auth/login")
@@ -4114,10 +5496,11 @@ def auth_login(body: _LoginBody, request: Request, response: Response):
 
 @app.post("/api/auth/logout")
 def auth_logout(request: Request, response: Response):
-    if _AUTH_MODE != "accounts":
+    if not _needs_login():
         raise HTTPException(404, "Not Found")
     _ACCOUNT_STORE.logout(request.cookies.get("sra_session"))
     response.delete_cookie("sra_session", path="/", samesite="lax")
+    _clear_switch_cookie(response)
     return {"ok": True}
 
 
@@ -4143,20 +5526,56 @@ async def account_boundary(request: Request, call_next):
         or request.url.hostname not in {"127.0.0.1", "::1", "localhost", "testserver"}
     ):
         return denied(403, "开发 HTTP 模式仅允许回环访问")
+    if _AUTH_MODE == "public":
+        # 公网免登录：不校验会话，但仍保留同源/跨站防护，避免其他站点替访客提交修改。
+        if path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if origin and origin != str(request.base_url).rstrip("/"):
+                return denied(403, "跨站请求已拒绝")
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                return denied(403, "跨站请求已拒绝")
+            match = None if path == "/api/projects/batch-delete" else re.match(
+                r"^/api/projects/([^/]+)(?:/|$)", path)
+            if match and not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", match.group(1)):
+                return denied(404, "项目不存在")
+        token = _CURRENT_USER.set(_PUBLIC_USER)
+        resource_actor = ACTOR.set(_PUBLIC_USER)
+        try:
+            response = await call_next(request)
+        finally:
+            _CURRENT_USER.reset(token)
+            ACTOR.reset(resource_actor)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     # No other path may serve files from the project root; static is code only.
     if path.startswith("/api/"):
-        origin = request.headers.get("origin")
-        if origin and origin != str(request.base_url).rstrip("/"):
+        if not _same_origin(request):
             return denied(403, "跨站请求已拒绝")
         if request.headers.get("sec-fetch-site") == "cross-site":
             return denied(403, "跨站请求已拒绝")
-        public_writes = {"/api/auth/login", "/api/auth/register"}
-        if path in public_writes and request.method == "POST" and request.headers.get("x-sra-login") != "1":
+        # 未登录也能访问的认证入口：登录、注册、忘记密码，以及它们的发码接口。
+        _PUBLIC_WRITES = {"/api/auth/login", "/api/auth/login-password",
+                          "/api/auth/register", "/api/auth/register-local",
+                          "/api/auth/reset-password",
+                          "/api/auth/send-code", "/api/auth/send-reset-code",
+                          "/api/auth/cloud-login"}
+        public_writes = _PUBLIC_WRITES if _AUTH_MODE == "accounts" \
+            else {"/api/auth/login-password", "/api/auth/register",
+                  "/api/auth/reset-password",
+                  "/api/auth/send-code", "/api/auth/send-reset-code",
+                  "/api/auth/cloud-login"}
+        if _AUTH_MODE == "accounts" and path in {"/api/auth/login", "/api/auth/register"} \
+                and request.method == "POST" and request.headers.get("x-sra-login") != "1":
             return denied(403, "请求校验失败，请刷新后重试")
         row = _ACCOUNT_STORE.session(request.cookies.get("sra_session"))
-        public_auth = path in {"/api/auth/login", "/api/auth/register", "/api/auth/me", "/api/auth/options"}
+        public_auth = path in _PUBLIC_WRITES | {"/api/auth/me", "/api/auth/options"}
         if row is None and not public_auth:
             return denied(401, "请重新登录")
+        # 滚动续期：只要用户还在用，就不会在第 7 天被突然踢出。
+        renewed = None
+        if row is not None:
+            renewed = _ACCOUNT_STORE.renew_if_stale(
+                request.cookies.get("sra_session"), row["expires_at"])
         # A stale page must not start reading a newly logged-in account through
         # the browser's shared cookie. The header binds fetches to its session.
         if row and path not in public_writes and request.headers.get("x-sra-csrf") is not None:
@@ -4179,6 +5598,11 @@ async def account_boundary(request: Request, call_next):
         finally:
             _CURRENT_USER.reset(token)
             ACTOR.reset(resource_actor)
+        if renewed:
+            # 数据库已顺延，cookie 也要一起延长，否则浏览器仍按旧期限丢弃。
+            response.set_cookie("sra_session", request.cookies.get("sra_session", ""),
+                                max_age=SESSION_SECONDS, httponly=True, secure=True,
+                                samesite="lax", path="/")
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Vary"] = "Cookie"
         return response
@@ -4186,15 +5610,40 @@ async def account_boundary(request: Request, call_next):
 
 
 @app.middleware("http")
+async def model_preference(request, call_next):
+    """把界面上选的模型带进本次请求的模型调用。
+
+    前端在请求头里放 ``X-SRA-Model``（对话页和设置抽屉共用同一个选择）。
+    为什么走请求头而不是改每个请求体：模型偏好和业务字段无关，
+    往 ConversationSend / StartConversation 里塞 model 字段会要求
+    所有调用方（含历史记录的旧请求）都跟着改，成本远大于收益。
+
+    只在本次请求内有效（ContextVar），请求结束即失效，不会串到别的用户。
+    白名单校验交给 /api/models 的目录——这里只做长度与字符集限制，
+    避免把任意字符串当模型名打到上游网关。
+    """
+    from core.llm.registry import REQUEST_MODEL
+
+    raw = (request.headers.get("x-sra-model") or "").strip()
+    token = None
+    if raw and len(raw) <= 120 and all(c.isalnum() or c in "-._:/" for c in raw):
+        token = REQUEST_MODEL.set(raw)
+    try:
+        return await call_next(request)
+    finally:
+        if token is not None:
+            REQUEST_MODEL.reset(token)
+
+
+@app.middleware("http")
 async def teaching_execution_boundary(request, call_next):
-    """Old execution/import endpoints cannot turn a saved lesson into live work."""
     import re
     from fastapi.responses import JSONResponse
     from core.workspace.conversations import ConversationService
     from core.workspace.teaching import teaching_identity
     match = re.match(r"^/api/projects/([A-Za-z0-9_-]+)/(.+)$", request.url.path)
     if request.method in ("POST", "PUT") and match and (
-        _AUTH_MODE == "local" or (
+        _AUTH_MODE in {"local", "public"} or (
             (session := _ACCOUNT_STORE.session(request.cookies.get("sra_session"))) is not None
             and _ACCOUNT_STORE.owns(match.group(1), session["id"])
         )
@@ -4266,6 +5715,22 @@ def list_data_sources() -> dict:
     }
 
 
+@app.get("/oauth/callback")
+def oauth_callback_page() -> FileResponse:
+    """TokenDance 授权后的回调落地页。
+
+    这里**不做交换**，只把地址栏里的 ``code`` 交给前端脚本再去调
+    ``/api/credits/oauth/exchange``。原因：交换需要 ``code_verifier``，
+    而它按设计只存在服务端；如果回调页在服务端直接换完 key，
+    就没法把结果带回已经打开的抽屉里。走一次 XHR 最省事，
+    而且明文 key 依然只出现在服务端内存里。
+    """
+    return FileResponse(
+        STATIC_DIR / "oauth-callback.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
 @app.get("/static/{file_path:path}")
 def static_files(file_path: str) -> FileResponse:
     """静态资源（强制 no-cache，避免前端更新后用户仍看到旧版缓存导致样式错乱）。"""
@@ -4278,6 +5743,7 @@ def static_files(file_path: str) -> FileResponse:
                                 headers={"Cache-Control":"no-store"})
     return FileResponse(
         target,
+        media_type="text/javascript" if target.suffix == ".mjs" else None,
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
@@ -4297,3 +5763,423 @@ if __name__ == "__main__":
     if _AUTH_MODE == "local" and host not in {"127.0.0.1", "::1", "localhost"}:
         raise RuntimeError("本地单用户模式必须绑定回环地址")
     uvicorn.run("web.api:app", host=host, port=port, reload=False)
+# Stage 3 discovery uses existing authentication, project ownership and libraries.
+def _discovery_store():
+    from core.workspace.discovery import DiscoveryStore
+    return DiscoveryStore(_CONFIG.paths.projects / '.discovery.sqlite', _active_user())
+
+@app.get('/api/discovery/objects')
+def discovery_objects(q: str = '', kind: str = '', followed: bool = False):
+    service=_discovery_store();items=[]
+    for obj in service.objects():
+        if kind and obj['kind']!=kind:continue
+        if q and q.casefold() not in json.dumps(obj,ensure_ascii=False).casefold():continue
+        data=service.detail(obj['id'])
+        if followed and not data['follow']:continue
+        items.append({k:v for k,v in data.items() if k not in ('works','new_works')} | {'work_count':len(data.get('works',[])),'new_count':len(data['new_works'])})
+    return {'objects':items,'scope':'搜索已保存的官方快照与本人录入；不是全网团队搜索。','live_refresh':os.environ.get('SRA_ALLOW_DISCOVERY_SOURCES')=='1'}
+
+@app.get('/api/discovery/objects/{object_id}')
+def discovery_detail(object_id: str):
+    try:
+        from core.workspace.discovery import work_key
+        data=_discovery_store().detail(object_id)
+        data['works']=[dict(w,key=work_key(w)) for w in data.get('works',[])]
+        data['new_works']=[dict(w,key=work_key(w)) for w in data.get('new_works',[])]
+        return data
+    except KeyError:raise HTTPException(404,'对象不存在') from None
+
+from core.workspace.discovery import ObjectInput as DiscoveryObjectInput
+class DiscoverySave(BaseModel):
+    object: DiscoveryObjectInput
+    revision: int | None = None
+
+@app.post('/api/discovery/objects')
+def discovery_create(body: DiscoverySave):
+    try:
+        value=body.object.model_dump()
+        if body.object.attachment_id:value['attachment_name']=_discovery_attachment_name(body.object.attachment_id)
+        return _discovery_store().save_custom(value)
+    except ValueError as e:raise HTTPException(409,str(e)) from None
+
+@app.put('/api/discovery/objects/{object_id}')
+def discovery_update(object_id: str,body: DiscoverySave):
+    try:
+        _discovery_store().get(object_id)
+        value=body.object.model_dump()
+        if body.object.attachment_id:value['attachment_name']=_discovery_attachment_name(body.object.attachment_id)
+        return _discovery_store().save_custom(value,object_id,body.revision)
+    except KeyError:raise HTTPException(404,'对象不存在') from None
+    except ValueError as e:raise HTTPException(409,str(e)) from None
+
+@app.post('/api/discovery/objects/{object_id}/follow')
+def discovery_follow(object_id: str,body: dict):
+    if not isinstance(body.get('active'),bool):raise HTTPException(422,'active须为布尔值')
+    try:return _discovery_store().follow(object_id,body['active'])
+    except KeyError:raise HTTPException(404,'对象不存在') from None
+    except ValueError as e:raise HTTPException(409,str(e)) from None
+
+@app.post('/api/discovery/objects/{object_id}/seen')
+def discovery_seen(object_id: str):
+    try:return _discovery_store().mark_seen(object_id)
+    except KeyError:raise HTTPException(404,'对象不存在') from None
+
+_DISCOVERY_NETWORK=threading.BoundedSemaphore(2)
+@app.post('/api/discovery/objects/{object_id}/refresh')
+def discovery_refresh(object_id: str):
+    if not _DISCOVERY_NETWORK.acquire(blocking=False):raise HTTPException(429,'刷新任务较多，请稍后再试')
+    try:
+        from core.invocation_audit import AuditScope
+        service=_discovery_store()
+        with AuditScope(service.path,'discovery','discovery:'+uuid.uuid4().hex,limits={'source':1,'model':0}).activate():
+            return service.refresh(object_id)
+    except KeyError:raise HTTPException(404,'对象不存在') from None
+    except ValueError as e:raise HTTPException(409,str(e)) from None
+    finally:_DISCOVERY_NETWORK.release()
+
+@app.post('/api/projects/{project_id}/discovery/add')
+def discovery_add(project_id: str,body: dict):
+    _require_project(project_id)
+    try:
+        from core.workspace.discovery import add_to_project
+        obj=_discovery_store().detail(str(body.get('object_id','')))
+        return add_to_project(_CONFIG.paths.project_db(project_id),obj,body.get('work_key'))
+    except KeyError:raise HTTPException(404,'对象不存在') from None
+    except ValueError as e:raise HTTPException(409,str(e)) from None
+
+@app.get('/api/projects/{project_id}/discovery/materials')
+def discovery_project_materials(project_id: str):
+    _require_project(project_id)
+    return {'requirements':KnowledgeStore(_CONFIG.paths.project_db(project_id),read_only=True).get_kv('discovery.requirements',[])}
+
+@app.get('/api/projects/{project_id}/discovery/link-pdf')
+def discovery_read_pdf_link(project_id: str,clue_id: str):
+    _require_project(project_id)
+    from core.workspace.discovery_links import read_link,LinkError
+    try:return read_link(_CONFIG.paths.project_db(project_id),clue_id)
+    except LinkError as exc:raise HTTPException(exc.status,str(exc)) from None
+
+@app.post('/api/projects/{project_id}/discovery/link-pdf')
+def discovery_link_pdf(project_id: str,body: dict):
+    _require_project(project_id)
+    from core.workspace.discovery_links import change_link,LinkError
+    if 'pdf_id' not in body:raise HTTPException(422,'请选择PDF或明确解除关联')
+    try:
+        return change_link(_CONFIG.paths.project_db(project_id),str(body.get('clue_id','')),
+                           body['pdf_id'],body.get('expected_revision'))
+    except LinkError as exc:raise HTTPException(exc.status,str(exc)) from None
+
+
+def _discovery_attachment_path(attachment_id):
+    from hashlib import sha256
+    if not re.fullmatch(r'[a-f0-9]{64}\.(?:pdf|txt)',attachment_id):raise HTTPException(404,'附件不存在')
+    folder=_CONFIG.paths.projects/'.discovery-attachments'/sha256(_active_user().encode()).hexdigest()[:24]
+    path=folder/attachment_id
+    if not path.is_file():raise HTTPException(404,'附件不存在')
+    return path
+
+def _discovery_attachment_name(attachment_id):
+    # Ownership is checked before opening the account-local metadata sidecar.
+    path=_discovery_attachment_path(attachment_id)
+    metadata=path.with_name(path.name+'.json')
+    try:
+        value=json.loads(metadata.read_text(encoding='utf8'))
+        name=value.get('filename')
+        if isinstance(name,str) and name:
+            return name[:300]
+    except (OSError,ValueError):
+        pass
+    return '旧附件（原名未保存）'
+
+@app.post('/api/discovery/attachments')
+async def discovery_upload_attachment(request: Request):
+    _active_user()
+    # Reuse bounded multipart reading; do not download the user's supplied URL.
+    form=await request.form(max_files=1,max_fields=2,max_part_size=8*1024*1024)
+    file=form.get('file')
+    if not file or not hasattr(file,'read'):raise HTTPException(422,'请选择PDF或UTF-8文本附件')
+    raw=await file.read(8*1024*1024+1)
+    if not raw or len(raw)>8*1024*1024:raise HTTPException(413,'附件须为1字节至8MB')
+    suffix=Path(file.filename or '').suffix.lower()
+    if suffix not in ('.pdf','.txt'):raise HTTPException(422,'仅支持PDF或UTF-8文本')
+    try:
+        if suffix=='.pdf':
+            from pypdf import PdfReader
+            import io
+            reader=PdfReader(io.BytesIO(raw))
+            if len(reader.pages)>30:raise ValueError('最多30页；请上传最小原始附件')
+            text='\n'.join(f'[p.{i+1}] '+(p.extract_text() or '') for i,p in enumerate(reader.pages))[:50000]
+        else:text=raw.decode('utf-8-sig')[:50000]
+    except Exception:raise HTTPException(422,'附件无法解析或超过30页，原链接可单独录入') from None
+    from hashlib import sha256
+    attachment_id=sha256(raw).hexdigest()+suffix
+    folder=_CONFIG.paths.projects/'.discovery-attachments'/sha256(_active_user().encode()).hexdigest()[:24];folder.mkdir(parents=True,exist_ok=True)
+    path=folder/attachment_id
+    if not path.exists():
+        temp=folder/(uuid.uuid4().hex[:12]+'.part');temp.write_bytes(raw);os.replace(temp,path)
+    # Keep the original display name with the account-owned file, not in a
+    # caller-controlled object field. The content hash remains the attachment ID.
+    metadata=path.with_name(path.name+'.json')
+    if not metadata.exists():
+        temp=folder/(uuid.uuid4().hex[:12]+'.part')
+        temp.write_text(json.dumps({'filename':Path(file.filename or '').name},ensure_ascii=False),encoding='utf8')
+        os.replace(temp,metadata)
+    return {'attachment_id':attachment_id,'filename':Path(file.filename or '').name,'excerpt':text,'verification':'用户上传附件；仅完成本地解析，未独立核验来源'}
+
+@app.get('/api/discovery/attachments/{attachment_id}')
+def discovery_attachment(attachment_id: str):
+    return FileResponse(_discovery_attachment_path(attachment_id),media_type='application/pdf' if attachment_id.endswith('.pdf') else 'text/plain')
+
+@app.get('/api/discovery/resources/challenge-24.pdf')
+def discovery_seed_attachment():
+    _active_user()
+    return FileResponse(Path(__file__).resolve().parents[1]/'content/discovery/challenge-24.pdf',media_type='application/pdf')
+
+
+# ===== 管理员后台 =====
+# 权限判定全部在服务端：每个端点入口先过 _require_admin()。
+# 前端隐藏入口只是体验优化，绝不是访问控制——直接 curl 这些路径同样要被拦住。
+
+class _AdminGrantBody(BaseModel):
+    """给某个用户发放/扣回科研点。"""
+
+    model_config = {"extra": "forbid"}
+    email: str = AuthField(min_length=3, max_length=254)
+    amount: int = Field(ge=-1_000_000, le=1_000_000)
+    reason: str = AuthField(default="", max_length=200)
+
+
+class _AdminPasswordBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    password: str = AuthField(min_length=8, max_length=256)
+
+
+class _AdminFlagBody(BaseModel):
+    model_config = {"extra": "forbid"}
+    disabled: bool = True
+
+
+def _apply_admin_emails(user_id: str, email: str) -> None:
+    """按 ``SRA_ADMIN_EMAILS`` 把邮箱对应的账号标成管理员。
+
+    为什么需要它：云端模式（线上）的账号行是登录时才由 ``upsert_cloud_user``
+    建出来的，管理员标识没法在部署前预先写进库。没有这一步，站点所有者第一次
+    登录进来就是个普通用户，管理后台的门永远打不开。
+
+    只做「提升」，不做「降级」——降级交给管理员页面操作，避免一次配置笔误
+    把所有人的权限一起抹掉。
+    """
+    raw = (getattr(_CONFIG.llm, "admin_emails", "") or "").strip()
+    if not raw:
+        return
+    wanted = {item.strip().lower() for item in raw.split(",") if item.strip()}
+    if not wanted:
+        return
+    try:
+        normalized = email.strip().lower()
+    except Exception:  # noqa: BLE001
+        return
+    if normalized in wanted and not _ACCOUNT_STORE.is_admin(user_id):
+        if _ACCOUNT_STORE.set_admin(normalized, True):
+            logger.info("按 SRA_ADMIN_EMAILS 授予管理员 email=%s", normalized)
+
+
+def _require_admin() -> str:
+    """校验当前用户是管理员，返回 user_id。
+
+    三种情况一律 403（而不是 404）：这是登录后才知道的资源，
+    隐藏「存在管理员页面」没有意义，反而让排障变难。
+    """
+    if not _needs_login():
+        raise HTTPException(403, "管理员功能仅在账号模式下可用")
+    user_id = _active_user()
+    if not _ACCOUNT_STORE.is_admin(user_id):
+        raise HTTPException(403, "需要管理员权限")
+    return user_id
+
+
+def _admin_email(user_id: str) -> str:
+    row = _ACCOUNT_STORE.user_by_id(user_id) if hasattr(_ACCOUNT_STORE, "user_by_id") else None
+    return (row or {}).get("email", "") or ""
+
+
+def _admin_client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else ""
+
+
+def _audit(admin_id: str, action: str, *, target_id: str = "", target_email: str = "",
+           detail: str = "", before_state: str = "", after_state: str = "", ip: str = "") -> None:
+    """写一条管理员审计记录。
+
+    审计写入失败不能把业务操作一起回滚——那会导致「操作成功但报错」的错觉。
+    所以这里单独包一层：失败只记日志，不向上抛。
+    """
+    try:
+        _ACCOUNT_STORE.audit(
+            actor_id=admin_id, actor_email=_admin_email(admin_id), action=action,
+            target_id=target_id, target_email=target_email, detail=detail,
+            before_state=before_state, after_state=after_state, ip=ip,
+        )
+    except Exception:  # noqa: BLE001 - 审计失败不应影响主流程
+        logger.warning("管理员审计写入失败 action=%s", action, exc_info=True)
+
+
+@app.get("/api/admin/overview")
+def admin_overview(request: Request):
+    """全站概览：用户数、总余额、总消耗、项目数。"""
+    _require_admin()
+    data = _ACCOUNT_STORE.count_users()
+    from core.llm.tokendance_catalog import credits_to_cny
+
+    data["total_balance_cny"] = credits_to_cny(data["total_balance"])
+    data["total_spent_cny"] = credits_to_cny(data["total_spent"])
+    return data
+
+
+@app.get("/api/admin/users")
+def admin_users(q: str = "", limit: int = 100, offset: int = 0):
+    """用户列表，支持按邮箱片段搜索。"""
+    _require_admin()
+    rows = _ACCOUNT_STORE.list_users(query=q, limit=min(max(limit, 1), 500),
+                                     offset=max(offset, 0))
+    from core.llm.tokendance_catalog import credits_to_cny
+
+    # 项目数已经由 list_users 一次查好（避免 N+1），这里只把余额折算成元、
+    # 把 SQLite 的 0/1 转成真正的布尔值给前端用。
+    for row in rows:
+        row["balance_cny"] = credits_to_cny(int(row.get("balance") or 0))
+        row["disabled"] = bool(row.get("disabled"))
+        row["is_admin"] = bool(row.get("is_admin"))
+    return {"items": rows, "count": len(rows)}
+
+
+@app.get("/api/admin/users/{email}")
+def admin_user_detail(email: str, request: Request):
+    """单个用户详情：余额、项目、最近流水。"""
+    _require_admin()
+    user = _ACCOUNT_STORE.user_by_email(email)
+    if user is None:
+        raise HTTPException(404, "账号不存在")
+    from core.llm.tokendance_catalog import credits_to_cny
+
+    ledger = _ACCOUNT_STORE.credit_usage(user["id"], 50)
+    return {
+        "user": {**user,
+                 "disabled": bool(user.get("disabled")),
+                 "is_admin": bool(user.get("is_admin")),
+                 "balance_cny": credits_to_cny(int(user.get("balance") or 0))},
+        "projects": _ACCOUNT_STORE.projects_of(user["id"]),
+        "ledger": ledger,
+        "spent": _ACCOUNT_STORE.credits_spent(user["id"]),
+    }
+
+
+@app.post("/api/admin/grant")
+def admin_grant(body: _AdminGrantBody, request: Request):
+    """发放（正数）或扣回（负数）科研点，必须填原因，全程留痕。"""
+    admin_id = _require_admin()
+    user = _ACCOUNT_STORE.user_by_email(body.email)
+    if user is None:
+        raise HTTPException(404, "账号不存在")
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(422, "请填写调整原因（审计需要）")
+    before = int(user.get("balance") or 0)
+    try:
+        after = _ACCOUNT_STORE.admin_grant(user["id"], body.amount, reason)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    _audit(admin_id, "credits.grant", target_id=user["id"], target_email=user["email"],
+           detail=reason, before_state=str(before), after_state=str(after),
+           ip=_admin_client_ip(request))
+    return {"ok": True, "email": user["email"], "balance": after,
+            "delta": after - before}
+
+
+@app.post("/api/admin/users/{email}/disable")
+def admin_disable_user(email: str, body: _AdminFlagBody, request: Request):
+    """禁用 / 启用账号。禁用会同时撤销该用户全部会话。"""
+    admin_id = _require_admin()
+    user = _ACCOUNT_STORE.user_by_email(email)
+    if user is None:
+        raise HTTPException(404, "账号不存在")
+    if user["id"] == admin_id and body.disabled:
+        # 自己把自己禁用会直接锁死后台，没有第二个管理员时无法恢复
+        raise HTTPException(422, "不能禁用当前登录的管理员账号")
+    _ACCOUNT_STORE.set_disabled(user["id"], body.disabled)
+    _audit(admin_id, "user.disable" if body.disabled else "user.enable",
+           target_id=user["id"], target_email=user["email"],
+           detail="禁用账号" if body.disabled else "启用账号",
+           ip=_admin_client_ip(request))
+    return {"ok": True, "email": user["email"], "disabled": bool(body.disabled)}
+
+
+@app.post("/api/admin/users/{email}/password")
+def admin_reset_password(email: str, body: _AdminPasswordBody, request: Request):
+    """管理员重置密码。重置后该用户所有会话失效，需要重新登录。"""
+    admin_id = _require_admin()
+    user = _ACCOUNT_STORE.user_by_email(email)
+    if user is None:
+        raise HTTPException(404, "账号不存在")
+    try:
+        _ACCOUNT_STORE.reset_password(user["id"], body.password)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    _audit(admin_id, "user.password_reset", target_id=user["id"],
+           target_email=user["email"], detail="管理员重置密码",
+           ip=_admin_client_ip(request))
+    return {"ok": True, "email": user["email"]}
+
+
+@app.post("/api/admin/users/{email}/admin")
+def admin_set_admin(email: str, body: _AdminFlagBody, request: Request):
+    """授予 / 撤销管理员身份。
+
+    这里复用 _AdminFlagBody 的 disabled 字段语义不合适，单独取用 body 的
+    布尔值：grant=True 表示授予。为了接口清晰，用查询参数表达更直观——
+    但为了和前端统一，这里约定 disabled 字段承载「撤销」语义。
+    """
+    admin_id = _require_admin()
+    user = _ACCOUNT_STORE.user_by_email(email)
+    if user is None:
+        raise HTTPException(404, "账号不存在")
+    grant = not body.disabled
+    if user["id"] == admin_id and not grant:
+        raise HTTPException(422, "不能撤销自己的管理员权限")
+    _ACCOUNT_STORE.set_admin(user["email"], grant)
+    _audit(admin_id, "user.grant_admin" if grant else "user.revoke_admin",
+           target_id=user["id"], target_email=user["email"],
+           detail="授予管理员" if grant else "撤销管理员",
+           ip=_admin_client_ip(request))
+    return {"ok": True, "email": user["email"], "is_admin": grant}
+
+
+@app.get("/api/admin/ledger")
+def admin_ledger(email: str = "", limit: int = 100):
+    """按用户查科研点流水；不传邮箱则返回全站最近的流水。"""
+    _require_admin()
+    if email.strip():
+        user = _ACCOUNT_STORE.user_by_email(email)
+        if user is None:
+            raise HTTPException(404, "账号不存在")
+        return {"items": _ACCOUNT_STORE.credit_usage(user["id"], min(max(limit, 1), 500))}
+    return {"items": _ACCOUNT_STORE.recent_ledger(min(max(limit, 1), 500))}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(limit: int = 100, offset: int = 0, action: str = ""):
+    """管理员操作审计日志（append-only）。"""
+    _require_admin()
+    return {"items": _ACCOUNT_STORE.audit_log(
+        limit=min(max(limit, 1), 500), offset=max(offset, 0), action=action)}
+
+
+@app.get("/admin")
+def admin_page():
+    """管理员后台页面本身。真正的权限校验在各接口，这里只负责把页面发出去。"""
+    if not _needs_login():
+        raise HTTPException(404, "Not Found")
+    return FileResponse(Path(__file__).resolve().parent / "static" / "admin.html")

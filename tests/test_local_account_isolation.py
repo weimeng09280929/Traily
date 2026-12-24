@@ -117,6 +117,36 @@ def test_accounts_and_routes(isolated):
         assert a.get(path).status_code == 404
 
 
+def test_practice_retained_on_relogin_and_private_to_owner(isolated, monkeypatch):
+    from core.tools import openalex_search
+    from tests.test_direction_discovery import _work, _works
+
+    _, _, a, b, password_a, password_b = isolated
+    _login(a, "tester-a@example.com", password_a)
+    _login(b, "tester-b@example.com", password_b)
+    monkeypatch.setattr(openalex_search, "http_get", lambda *args, **kwargs: _works(_work("App 隐私政策分析")))
+    project = a.post("/api/projects", json={"topic": "隐私政策练习", "domain": "security"}).json()["project_id"]
+    prefix = f"/api/projects/{project}/conversations"
+    cid = a.post(prefix, json={"title": "新手练习"}).json()["conversation"]["conversation_id"]
+    reply = a.post(f"{prefix}/{cid}/messages", json={
+        "content": "我对隐私政策分析感兴趣，帮我找找相关方向。", "request_id": "exercise",
+    })
+    assert reply.status_code == 200, reply.text
+    mid = reply.json()["messages"][-1]["message_id"]
+    target = f"{prefix}/{cid}/messages/{mid}/practice"
+    data = a.get(target).json()
+    fields = {"sides": [{"citation": m["excerpt"]} for m in data["exercise"]["materials"]],
+              "observation": "仅归属于这个隔离测试账号。"}
+    write = {"action": "save", "revision": 0, "observation": fields}
+    assert a.put(target, json=write).status_code == 200
+    assert b.get(target).status_code == 404
+    assert b.put(target, json=write).status_code == 404
+    assert a.post("/api/auth/logout").status_code == 200
+    assert a.get(target).status_code == 401
+    _login(a, "tester-a@example.com", password_a)
+    assert a.get(target).json()["observation"]["observation"] == fields["observation"]
+
+
 def test_email_normalization_and_duplicate(isolated):
     _, store, _, _, _, _ = isolated
     import sqlite3
@@ -223,10 +253,44 @@ def test_real_resources_and_every_project_route(isolated, monkeypatch):
     values={"project_id":pa,"conversation_id":ca,"task_id":task_a,"paper_id":paper_a,
             "request_id":"shared-task","artifact_type":"research-report",
             "suggestion_id":"known-draft","item_id":"known-item","artifact_id":"known-artifact","conflict_id":"known-conflict",
-            "message_id":"known-message","action_id":"known-action"}
+            "message_id":"known-message","action_id":"known-action","candidate_id":"known-candidate",
+            "object_id":"known-object","action":"save"}
     global_routes={"/api/projects","/api/projects/batch-delete","/api/conversations/start","/api/conversations/recent",
                    "/api/teaching-cases","/api/teaching-cases/start","/api/conversation-capabilities","/api/data-sources",
                    "/api/auth/me","/api/auth/login","/api/auth/logout","/api/auth/options","/api/auth/register","/api/resource-limits",
+                   # 登录/注册拆成三视图后新增的认证路由：都在 _PUBLIC_WRITES 里，
+                   # 只有它们允许匿名 POST（未登录的人正是要调这些才能登录）。
+                   "/api/auth/send-code","/api/auth/send-reset-code","/api/auth/login-password",
+                   "/api/auth/reset-password","/api/auth/cloud-login","/api/auth/register-local",
+                   # 科研点 / 模型选择 / 自带密钥：属于账号级资源，不挂在任何项目下。
+                   # 它们都过 _billing_user()，未登录直接 401，因此可以安全地列为全局路由。
+                   "/api/credits","/api/credits/usage","/api/credits/key","/api/credits/key/verify",
+                   # TokenDance 深度接入：OAuth PKCE 授权、密钥详情/余额/用量对账、站内充值。
+                   # 全部经 _own_key_or_404() 或 _billing_user() 校验当前登录用户，未登录 401，
+                   # 因此同样属于账号级全局路由而非项目资源。
+                   "/api/credits/oauth/start","/api/credits/oauth/exchange",
+                   "/api/credits/key/info","/api/credits/key/balance","/api/credits/key/usage",
+                   "/api/credits/topup","/api/credits/topup/{session_id}",
+                   "/oauth/callback",
+                   # 管理员后台：每个端点入口都过 _require_admin()，非管理员一律 403，
+                   # 未登录 401。它们操作的是站点级数据（所有账号），不挂任何项目，
+                   # 因此同样属于全局路由而非项目资源。
+                   "/api/admin/overview","/api/admin/users","/api/admin/users/{email}",
+                   "/api/admin/grant","/api/admin/users/{email}/disable",
+                   "/api/admin/users/{email}/password","/api/admin/users/{email}/admin",
+                   "/api/admin/ledger","/api/admin/audit","/admin",
+                   # 多账号快速切换：账号级资源，不挂任何项目。
+                   # 列表只回邮箱、不回令牌；切换/添加/移除都先校验当前会话，
+                   # 未登录一律 401，令牌由服务端放在 httpOnly cookie 里，
+                   # 前端一个令牌都拿不到。因此同样属于全局路由。
+                   "/api/auth/accounts",
+                   "/api/auth/accounts/add","/api/auth/accounts/register",
+                   "/api/auth/accounts/switch","/api/auth/accounts/forget",
+                   "/api/models","/api/chat",
+                   "/api/discovery/objects","/api/discovery/objects/{object_id}",
+                   "/api/discovery/objects/{object_id}/follow","/api/discovery/objects/{object_id}/seen",
+                   "/api/discovery/objects/{object_id}/refresh","/api/discovery/attachments",
+                   "/api/discovery/attachments/{attachment_id}","/api/discovery/resources/challenge-24.pdf",
                    reading_target}
     with TestClient(api.app) as anonymous:
         assert anonymous.post(reading_target, json=reading_body).status_code == 401
@@ -264,7 +328,11 @@ def test_csrf_cookie_session_rotation_and_restart(isolated):
     assert a.post("/api/auth/login",json=body,headers={"X-SRA-Login":"1","Origin":"https://other.invalid"}).status_code == 403
     first=a.post("/api/auth/login",json=body,headers={"X-SRA-Login":"1"})
     cookie=first.headers["set-cookie"].lower()
-    assert "httponly" in cookie and "samesite=lax" in cookie and "path=/" in cookie and "max-age=43200" in cookie
+    # 会话期由 core.local_accounts.SESSION_SECONDS 决定（当前是 7 天）。
+    # 不要在这里写死秒数：改了策略就得同步改测试，等于测试在锁自己。
+    from core.local_accounts import SESSION_SECONDS
+    assert "httponly" in cookie and "samesite=lax" in cookie and "path=/" in cookie
+    assert f"max-age={SESSION_SECONDS}" in cookie
     old=a.cookies.get("sra_session")
     assert AccountStore(store.path).session(old) is not None  # new store/process state needs no in-memory registry
     assert a.post("/api/projects",json={"topic":"no csrf"}).status_code == 403
@@ -341,11 +409,16 @@ def test_password_bounds_and_read_download_does_not_migrate(isolated):
 
 
 def test_auth_precedes_teaching_guard(isolated):
+    """鉴权判定必须发生在任何项目级守卫之前。
+
+    原用例用教学案例（/api/teaching-cases/start）当载体，教学案例功能已经
+    整体下线，这条链路不复存在。这里换成普通对话项目承载同一个意图，
+    断言保持原样：带错 CSRF 的写请求必须 403，别人的项目必须 404
+    ——证明「先认人、再认项目」，而不是先跑项目层守卫导致越权或信息泄露。
+    """
     _, _, a, b, password_a, password_b = isolated
     _login(a,"tester-a@example.com",password_a);_login(b,"tester-b@example.com",password_b)
-    catalog=a.get("/api/teaching-cases").json()["cases"]
-    case=catalog[0]
-    result=a.post("/api/teaching-cases/start",json={"request_id":"owned-lesson","case_id":case["case_id"],"version":case["version"]})
+    result=a.post("/api/conversations/start",json={"request_id":"owned-lesson","title":"鉴权顺序"})
     assert result.status_code == 200, result.text
     pid=result.json()["project_id"]
     assert a.post(f"/api/projects/{pid}/run",headers={"X-SRA-CSRF":"invalid"}).status_code == 403

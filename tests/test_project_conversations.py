@@ -975,7 +975,9 @@ def test_paper_excerpt_changes_invalidate_suggestions_without_material_revision_
             )
 
         chat.control["generate"] = generate
-    result = send(chat, cid, selected_paper_ids=["p1-paper"]).json()
+    # Ask for the actual stored passage. The default greeting has no overlap
+    # with the passage and the reading selector correctly omits it.
+    result = send(chat, cid, "Original offline excerpt", selected_paper_ids=["p1-paper"]).json()
     if not during_generation:
         assert not result["basis_changed"]
         change_excerpt()

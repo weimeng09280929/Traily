@@ -1,1 +1,1 @@
-"""科研 Agent 系统 Web 包。"""
+"""Traily 研迹 Web 包。"""
