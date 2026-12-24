@@ -143,7 +143,18 @@ def check_db(path, kind):
         require(conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "SQLite 完整性检查失败")
         require(not conn.execute("PRAGMA foreign_key_check").fetchall(), "SQLite 外键关联检查失败")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        require(version == (1 if kind == "accounts" else 0), "SQLite 存储版本不兼容，未执行升级")
+        # 账号库是唯一带版本号的库，备份要认它能读的**全部**版本，
+        # 而不是只认「当前最新那个」。备份的用途之一是升级前的存档：
+        # 如果只认最新版，用户升级到 v6 之后，他升级前的 v5 备份就打不开了，
+        # 恰恰在最需要用备份回滚的时候失效。
+        #
+        # 这里列的是「本代码能正确读出的版本」，加新版本时同时确认
+        # 老版本仍可读（各版本的升级链在 local_accounts.check_schema 里）。
+        account_versions = (1, 2, 3, 4, 5, 6)
+        require(
+            version in account_versions if kind == "accounts" else version == 0,
+            "SQLite 存储版本不兼容，未执行升级",
+        )
         schema = conn.execute("SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()
         tables = {r[0] for r in schema}
         required = {"users", "sessions", "project_owners", "login_attempts"} if kind == "accounts" else {"starts"} if kind == "starts" else {"papers", "kv_store"}

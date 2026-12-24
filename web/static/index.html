@@ -338,6 +338,77 @@
         </section>
 
         <section class="credit-block">
+            <h3>接入别的模型接口</h3>
+            <p class="credit-hint">
+                除了 TokenDance，也可以填任意 OpenAI 兼容的接口（OpenRouter、硅基流动、
+                自建反代等）。接入后调用走你自己的账户，不消耗本站科研点。
+                保存前会先发一个最小请求实测，通不过不会存下来。
+            </p>
+            <div id="endpoint-status" class="own-key-status"></div>
+
+            <div class="ep-field">
+                <label class="ep-label" for="ep-base-url">
+                    接口地址
+                    <small>以 /v1 结尾，或直接粘贴文档里的完整地址</small>
+                </label>
+                <input id="ep-base-url" type="url" inputmode="url" autocomplete="off"
+                       placeholder="https://api.example.com/v1/chat/completions" maxlength="500">
+            </div>
+
+            <div class="ep-field">
+                <label class="ep-label" for="ep-api-key">API Key</label>
+                <input id="ep-api-key" type="password" autocomplete="off"
+                       placeholder="输入你的 API Key" maxlength="512">
+            </div>
+
+            <div class="ep-field">
+                <label class="ep-label" for="ep-model">
+                    模型名称
+                    <small>按对方文档填，例如 gpt-4o 或 openai/gpt-4o</small>
+                </label>
+                <input id="ep-model" type="text" autocomplete="off"
+                       placeholder="输入模型参数值，例如 gpt-4o" maxlength="200">
+            </div>
+
+            <details class="ep-advanced">
+                <summary>高级配置</summary>
+                <div class="ep-toggles">
+                    <label class="ep-toggle">
+                        <input type="checkbox" id="ep-tools">
+                        <span>工具调用</span>
+                    </label>
+                    <label class="ep-toggle">
+                        <input type="checkbox" id="ep-vision">
+                        <span>图片输入</span>
+                    </label>
+                    <label class="ep-toggle">
+                        <input type="checkbox" id="ep-reasoning">
+                        <span>思考模式</span>
+                    </label>
+                </div>
+                <div class="ep-field">
+                    <label class="ep-label" for="ep-protocol">自定义协议</label>
+                    <select id="ep-protocol">
+                        <option value="chat">OpenAI Chat Completions</option>
+                        <option value="responses">OpenAI Responses API</option>
+                    </select>
+                    <p class="credit-hint" id="ep-protocol-hint" hidden></p>
+                </div>
+                <div class="ep-pair">
+                    <p class="credit-hint">输入 · 使用提供商默认值</p>
+                    <p class="credit-hint">输出 · 使用提供商默认值</p>
+                </div>
+            </details>
+
+            <div class="ep-actions">
+                <button type="button" id="ep-save">保存并测试</button>
+                <button type="button" id="ep-test" class="ep-secondary">仅测试连通性</button>
+                <button type="button" id="ep-remove" class="ep-danger" hidden>移除</button>
+            </div>
+            <p class="credit-hint" id="ep-message" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="credit-block">
             <h3>最近消耗</h3>
             <div id="credit-usage" class="credit-usage">加载中…</div>
         </section>
@@ -577,7 +648,13 @@
         <div class="flow-nav-host" id="flow-nav-host"></div>
         <main class="content" id="content">
             <!-- 由 app.js 渲染 -->
-            <div class="loading">加载中…</div>
+            <div class="loading">
+                <span class="loading-text">加载中…</span>
+                <!-- 载入进度由 local-auth.js 的 boot() 更新。原先这里只有一句静态的
+                     「加载中…」，脚本串行加载二十来个文件时页面几十秒没有任何变化，
+                     用户没法判断是在加载还是卡死了。 -->
+                <span class="loading-hint" id="boot-status" role="status" aria-live="polite"></span>
+            </div>
         </main>
         </section>
         <aside id="research-guide" class="research-guide" aria-label="科研指导">
@@ -718,7 +795,13 @@
 <script type="text/plain" data-account-script src="/static/discovery.js"></script>
 <script type="text/plain" data-account-script src="/static/app.js"></script>
 <script src="/static/local-auth.js"></script>
-<script src="/static/qrcode.js"></script>
-<script src="/static/credits.js"></script>
+<!-- qrcode.js 与 credits.js 都不参与首屏渲染，加 defer 让浏览器解析完 HTML
+     再执行，不挡「加载中」的解除。
+     qrcode.js：只在登录页需要展示二维码时用，脚本内没有立即执行的初始化。
+     credits.js：唯一的外部调用方是 conversation-home.js 的
+     window.SRA_CREDITS?.refresh?.()，用的是可选链；它自己的兜底逻辑也会在
+     账号已就绪时才执行，所以晚一点到不影响徽章。 -->
+<script defer src="/static/qrcode.js"></script>
+<script defer src="/static/credits.js"></script>
 </body>
 </html>

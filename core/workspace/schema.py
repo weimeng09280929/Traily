@@ -296,6 +296,13 @@ class Message(Contract):
     request_status: str | None = None
     error: str | None = None
     content_source: Literal["user", "model", "rules", "teaching_case"] | None = None
+    # 本次回复消耗的科研点，由服务端在生成结束后写入，前端只在消息卡片上展示。
+    # 做成 dict 而不是几个标量字段：这里要装的东西（点数、余额、token、
+    # 计费模式）将来还可能增加，每加一项就在 Message 上开一个字段，
+    # 会让这个本来就很宽的结构更难读。dict 里没有 schema 约束，
+    # 但写入方只有 billing.meter_turn 一处，格式稳定。
+    # None 表示这条不是模型回复（用户消息、规则回复），或该部署未启用计费。
+    billing: dict | None = None
 
 
 class Workspace(Contract):

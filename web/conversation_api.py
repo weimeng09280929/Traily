@@ -49,14 +49,16 @@ def result_response(result):
     )
 
 
-def build_conversation_router(config, require_project, generator, task_starter=None):
+def build_conversation_router(config, require_project, generator, task_starter=None,
+                             billing_meter=None):
     # Parent router already supplies /api/projects.
     router = APIRouter(tags=["project-conversations"])
 
     def service(project_id):
         project = require_project(project_id)
         return (
-            ConversationService(project_id, config.paths.project_db(project_id)),
+            ConversationService(project_id, config.paths.project_db(project_id),
+                                billing_meter=billing_meter(project_id) if billing_meter else None),
             project,
         )
 

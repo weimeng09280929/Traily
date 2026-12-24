@@ -125,7 +125,15 @@ class AccountStore:
                   expires_at INTEGER NOT NULL, consumed_at INTEGER,
                   created_at INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS local_codes_email ON local_codes(email);
-                PRAGMA user_version=5;
+                CREATE TABLE IF NOT EXISTS user_endpoints (
+                  user_id TEXT PRIMARY KEY REFERENCES users(id),
+                  base_url TEXT NOT NULL, model TEXT NOT NULL,
+                  sealed TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+                  tools INTEGER NOT NULL DEFAULT 0, vision INTEGER NOT NULL DEFAULT 0,
+                  reasoning INTEGER NOT NULL DEFAULT 0,
+                  protocol TEXT NOT NULL DEFAULT 'chat',
+                  created_at INTEGER NOT NULL);
+                PRAGMA user_version=6;
             """)
         # 建完立刻自检一遍：新库也该走同一条校验路径，
         # 否则「建库成功但少一列」要等到第一次查询才炸。
@@ -144,7 +152,7 @@ class AccountStore:
 
     def check_schema(self):
         version = self._current_version()
-        if version not in (1, 2, 3, 4, 5):
+        if version not in (1, 2, 3, 4, 5, 6):
             raise RuntimeError("账号库版本不受支持，请先执行显式升级")
         # 逐级递进，任何一级的旧库都能走到最新版本。
         # 每一步都自己开连接、自己提交，所以这里只推进局部变量。
@@ -160,6 +168,9 @@ class AccountStore:
         if version == 4:
             self._upgrade_v4_to_v5()
             version = 5
+        if version == 5:
+            self._upgrade_v5_to_v6()
+            version = 6
         # 所有迁移都已提交，现在才开一条新连接做收尾自检。
         with closing(self._connect()) as conn:
             # 兜底：v4 库如果是早期版本建出来的（users 表没有 is_admin 列），
@@ -170,7 +181,7 @@ class AccountStore:
                 conn.commit()
             for table in ("users", "sessions", "project_owners", "login_attempts",
                           "credits", "credit_ledger", "user_keys", "oauth_pkce", "admin_audit",
-                          "local_codes"):
+                          "local_codes", "user_endpoints"):
                 if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
                     raise RuntimeError("账号库不完整，请检查初始化")
 
@@ -256,6 +267,36 @@ class AccountStore:
                 CREATE INDEX IF NOT EXISTS local_codes_email ON local_codes(email);
             """)
             conn.executescript("PRAGMA user_version=5;")
+
+    def _upgrade_v5_to_v6(self):
+        """v5 → v6：用户自带模型接口（自定义 OpenAI 兼容端点）。
+
+        为什么单开一张表而不是往 user_keys 加列：``user_keys`` 以 user_id
+        为主键，一个用户只能存一条，这是它承载 TokenDance 官方 key 的前提。
+        自定义接口需要存 base_url、模型名、若干开关（工具调用 / 图片输入 /
+        思考模式 / 协议选择），字段性质完全不同，塞进同一行会让那条记录的
+        语义变成「取决于 provider 是谁」，读的地方到处要分支。分开存，
+        两条路的读写各自独立。
+
+        密文同样只存 sealed：api_key 是明文凭据，加密后才落库，读出只在
+        构造 provider 的那一瞬间解封，任何接口都不回传明文——前端只看
+        masked（后四位），跟 TokenDance key 一个待遇。
+        """
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS user_endpoints (
+                  user_id TEXT PRIMARY KEY REFERENCES users(id),
+                  base_url TEXT NOT NULL,
+                  model TEXT NOT NULL,
+                  sealed TEXT NOT NULL,
+                  label TEXT NOT NULL DEFAULT '',
+                  tools INTEGER NOT NULL DEFAULT 0,
+                  vision INTEGER NOT NULL DEFAULT 0,
+                  reasoning INTEGER NOT NULL DEFAULT 0,
+                  protocol TEXT NOT NULL DEFAULT 'chat',
+                  created_at INTEGER NOT NULL);
+            """)
+            conn.executescript("PRAGMA user_version=6;")
 
     def issue_local_code(self, email: str, purpose: str = "login") -> tuple[str, str]:
         """签发一个本机验证码，返回 (verification_id, 明文 code)。
@@ -628,6 +669,44 @@ class AccountStore:
             row = conn.execute("SELECT balance FROM credits WHERE user_id=?", (user_id,)).fetchone()
             return int(row["balance"]) if row else 0
 
+    def charge_credits(self, user_id: str, amount: int, *, model: str = "",
+                       tokens: int = 0) -> dict:
+        """事后按实扣费：能扣多少扣多少，余额扣到 0 为止，绝不出现负数。
+
+        与 ``spend_credits`` 的区别在余额不足时的行为：``spend_credits``
+        要求「全额扣得动」才扣，否则一动都不动，适合**扣费前**做准入判断；
+        这里用于**已经花出去之后**的记账——token 已经消耗了，模型也回了话，
+        此时拒绝记账等于白送，所以按实际余额收，收不满的部分就那样。
+
+        与 ``reserve_credits`` + ``settle_credits`` 的组合也不同：那两步假设
+        「先预扣、后按实调整」，如果一次调用没经过预扣（例如聊天主链路，
+        它无法在生成前估出准确额度），传 reserved=0 会让结算算出
+        ``billed = min(0, actual) = 0``，一分都扣不到。
+
+        返回 ``{"charged": 实际扣除, "balance": 扣后余额, "shortfall": 未收足的部分}``。
+        ``shortfall > 0`` 表示用户余额不够付这一笔，前端可以据此提示充值。
+        """
+        amount = max(0, int(amount))
+        now = int(time.time())
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute(
+                "SELECT balance FROM credits WHERE user_id=?", (user_id,)
+            ).fetchone()
+            balance = int(row["balance"]) if row else 0
+            charged = min(amount, max(0, balance))
+            if charged:
+                conn.execute(
+                    "UPDATE credits SET balance=balance-?, updated_at=? WHERE user_id=?",
+                    (charged, now, user_id),
+                )
+                conn.execute(
+                    "INSERT INTO credit_ledger(user_id,delta,reason,model,tokens,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (user_id, -charged, "call", model, int(tokens), now),
+                )
+            return {"charged": charged, "balance": balance - charged,
+                    "shortfall": amount - charged}
+
     def grant_credits(self, user_id: str, amount: int, reason: str) -> int:
         """加回科研点（管理员补发、失败退款都走这里，留痕可查）。"""
         amount = int(amount)
@@ -677,6 +756,41 @@ class AccountStore:
     def delete_user_key(self, user_id: str):
         with closing(self._connect()) as conn, conn:
             conn.execute("DELETE FROM user_keys WHERE user_id=?", (user_id,))
+
+    # ===== 用户自带模型接口（自定义 OpenAI 兼容端点） =====
+    # 与上面的 TokenDance key 并列但独立：一个人可以既填官方 key，
+    # 又配一个第三方接口，两条路各自可用。落库前 api_key 加密，
+    # 读出来只给后端构造 provider 用，接口层永远只回 masked。
+
+    def save_user_endpoint(self, user_id: str, *, base_url: str, model: str,
+                           sealed: str, label: str = "", tools: bool = False,
+                           vision: bool = False, reasoning: bool = False,
+                           protocol: str = "chat") -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "INSERT INTO user_endpoints(user_id,base_url,model,sealed,label,"
+                "tools,vision,reasoning,protocol,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET base_url=excluded.base_url, "
+                "model=excluded.model, sealed=excluded.sealed, label=excluded.label, "
+                "tools=excluded.tools, vision=excluded.vision, reasoning=excluded.reasoning, "
+                "protocol=excluded.protocol, created_at=excluded.created_at",
+                (user_id, base_url, model, sealed, label,
+                 int(bool(tools)), int(bool(vision)), int(bool(reasoning)),
+                 protocol, int(time.time())),
+            )
+
+    def user_endpoint(self, user_id: str) -> dict | None:
+        """读出用户的自定义接口配置（含密文，仅供后端构造 provider 使用）。"""
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT base_url,model,sealed,label,tools,vision,reasoning,protocol,"
+                "created_at FROM user_endpoints WHERE user_id=?", (user_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_user_endpoint(self, user_id: str) -> None:
+        with closing(self._connect()) as conn, conn:
+            conn.execute("DELETE FROM user_endpoints WHERE user_id=?", (user_id,))
 
     # ===== OAuth PKCE 暂存 =====
     # verifier 是换 key 的唯一凭据，绝不能落到浏览器。

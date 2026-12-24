@@ -57,16 +57,83 @@
     const query = params.toString();
     return '/' + (query ? '?' + query : '');
   }
+  // 体积大、且只在渲染公式时才用到的脚本。它们不进首屏关键路径：
+  // MathJax 的 tex-svg-full.js 有 2.2MB，是全部脚本里最大的一笔，
+  // 但用户要看到一行公式，得先读到一条含公式的消息——通常已经在
+  // 首屏渲染之后了。research-document.js 自己会检查
+  // MathJax.startup 是否就绪，没就绪就报错而不是崩掉，所以延后是安全的。
+  const DEFERRED = [/vendor\/mathjax\//];
+
+  // 首屏必须先到的脚本。app.js（340KB）与 conversation-home.js（260KB）
+  // 是真正把界面画出来的那两个，其余是它们的依赖模块或按需功能。
+  // 分两级加载的原因：并行虽好，但 await 的是「最慢那个」——只要有一个
+  // 冷门模块（比如 discovery.js）在慢网络上拖住，首屏就得跟着等。
+  // 让这两个先到，界面就能先出来，剩下的在背后补齐。
+  const FIRST_SCREEN = [
+    /\/static\/app\.js$/, /\/static\/conversation-home\.js$/,
+    /\/static\/local-auth\.js$/, /\/static\/conversation-home\.css$/,
+  ];
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = src;
+      tag.onload = resolve;
+      // 单个脚本失败不该让整个应用起不来：以前一个 onerror 就 reject，
+      // 外层 try/catch 把整次 boot 丢掉，页面永远停在「加载中…」。
+      // 现在记一条警告继续往下走，缺哪个模块由它自己的调用点去暴露。
+      tag.onerror = () => {
+        console.warn('[boot] 脚本加载失败，已跳过：', src);
+        resolve();
+      };
+      document.body.appendChild(tag);
+    });
+  }
+
+  function bootStatus(text) {
+    const node = document.getElementById('boot-status');
+    if (node) node.textContent = text;
+  }
+
   async function boot() {
     if (booted) return;
     booted = true;
-    for (const src of scripts) {
-      await new Promise((resolve, reject) => {
-        const tag = document.createElement('script');
-        tag.src = src; tag.onload = resolve; tag.onerror = reject;
-        document.body.appendChild(tag);
-      });
-    }
+
+    const deferred = scripts.filter(src => DEFERRED.some(re => re.test(src)));
+    const critical = scripts.filter(src => !DEFERRED.some(re => re.test(src)));
+    const first = critical.filter(src => FIRST_SCREEN.some(re => re.test(src)));
+    const rest = critical.filter(src => !FIRST_SCREEN.some(re => re.test(src)));
+    let done = 0;
+
+    // 关键脚本并行加载。原来是 for + await 串行，20 个脚本一个接一个排队，
+    // 总耗时是各脚本之和；并行之后是其中最大的那个，首屏能快一个数量级。
+    // 这里不担心顺序：各模块都是先定义自己的 window.SRA_* 再被别人读取，
+    // 互相之间没有同步依赖，真正的组装发生在 app.js / conversation-home.js
+    // 的 init 里，那时全部脚本都已就绪。
+    //
+    // 分两批而不是一次 Promise.all：第一批是真正画界面的那两个（app.js、
+    // conversation-home.js），它们到齐就能先渲染；第二批是各个功能模块，
+    // 慢一点也只影响那些功能的入口，不挡首屏。两批都并行发起——
+    // 不串行等待，否则第二批反而被推迟。
+    const firstBatch = Promise.all(first.map(src => loadScript(src).then(() => {
+      done += 1;
+      bootStatus(`正在载入 ${done}/${critical.length}`);
+    })));
+    const restBatch = Promise.all(rest.map(src => loadScript(src).then(() => {
+      done += 1;
+      bootStatus(`正在载入 ${done}/${critical.length}`);
+    })));
+
+    // 先等第一批：界面能出来的那一刻就解除「加载中」。
+    await firstBatch;
+    bootStatus('');
+    // 第二批继续在后台加载，不等它——它的失败已经由 loadScript 吞掉了，
+    // 不会产生未处理的 rejection。
+    restBatch.catch(() => {});
+
+    // 大文件放到最后，不阻塞首屏。渲染公式时若还没到，
+    // research-document.js 会提示「公式排版组件未加载」，不会静默出错。
+    for (const src of deferred) loadScript(src);
   }
   function scopedStorage() {
     const proto = Storage.prototype;

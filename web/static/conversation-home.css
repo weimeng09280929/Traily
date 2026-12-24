@@ -86,6 +86,22 @@ body[data-page="dashboard"] #flow-nav-host, body[data-page="dashboard"] #sidebar
 .ch-message-assistant { margin-right:2%; }
 .ch-message-heading { display:flex; align-items:center; gap:8px; color:var(--color-heading); font-size:12px; margin-bottom:10px; }
 .ch-message-heading small { font-weight:400; color:var(--color-text-muted); font-size:10px; }
+/* 本轮消耗：折叠成一行，只把"花了多少点"露在外面。
+   用 details 而不是 div 是因为 token 明细属于核对时才看的信息，
+   常显会让每条回复底部都多出一块噪音。 */
+.ch-billing { margin-top:10px; font-size:11px; color:var(--color-text-muted); }
+.ch-billing summary { display:flex; gap:8px; align-items:baseline; cursor:pointer; list-style:none; width:fit-content; }
+.ch-billing summary::-webkit-details-marker { display:none; }
+.ch-billing summary::before { content:"·"; color:var(--color-border-strong); }
+.ch-billing summary:hover .ch-billing-credits { color:var(--color-accent); }
+.ch-billing-credits { font-variant-numeric:tabular-nums; }
+/* 不扣本站点数时换个颜色：那是"没花钱"的好消息，不该看起来跟扣费一样 */
+.ch-billing-own { color:var(--color-text-muted); }
+/* 余额不足追收不到：提示色而不是错误色，因为回复本身是成功的 */
+.ch-billing-short { color:var(--color-danger); }
+.ch-billing-detail { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:6px 0 0 14px; font-size:11px; }
+.ch-billing-detail dt { color:var(--color-text-muted); opacity:.75; }
+.ch-billing-detail dd { margin:0; font-variant-numeric:tabular-nums; }
 .ch-rich { line-height:1.85; overflow-wrap:anywhere; max-width:100%; }
 .ch-rich p:first-child { margin-top:0; }.ch-rich p:last-child { margin-bottom:0; }
 .ch-rich pre,.ch-rich table { max-width:100%; overflow:auto; display:block; }

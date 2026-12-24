@@ -3928,6 +3928,26 @@ mark.mat-hl {
     font-size: 13px;
 }
 
+/* 首屏载入提示：文案 + 进度。
+   原先只有一句静态的「加载中…」，脚本串行加载二十来个文件时页面几十秒
+   没有任何变化，用户没法判断是在加载还是卡死了。 */
+.loading-text {
+    display: block;
+}
+
+.loading-hint {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--color-text-muted);
+    opacity: 0.75;
+    min-height: 1em;
+}
+
+.loading-hint:empty {
+    display: none;
+}
+
 .toast {
     position: fixed;
     bottom: 24px;
@@ -5828,6 +5848,65 @@ body.credit-drawer-open { overflow: hidden; }
     font: inherit; font-size: 12px; cursor: pointer;
 }
 .own-key-detail-actions button:hover:not(:disabled) { background: var(--color-surface-alt); }
+
+/* ===== 自定义模型接口（OpenAI 兼容端点） =====
+   与上面的 own-key 区块同一套视觉语言：同样的输入框圆角、同样的按钮层级。
+   两处都是「把你的账户接进来」，长得不一样会让人以为它们走的是不同的流程。 */
+.ep-field { display: grid; gap: 5px; margin-top: 12px; }
+.ep-label {
+    font-size: 12px; font-weight: 600; color: var(--color-text);
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+}
+.ep-label small { font-weight: 400; font-size: 11px; color: var(--color-text-muted); }
+.ep-field input, .ep-field select {
+    width: 100%; min-width: 0; padding: 8px 10px; font: inherit; font-size: 12.5px;
+    border: 1px solid var(--color-border); border-radius: 6px;
+    background: #fcfdfe; color: var(--color-text);
+}
+.ep-field input:focus, .ep-field select:focus {
+    outline: none; border-color: var(--color-primary-light);
+    box-shadow: 0 0 0 3px rgba(44,90,130,.12);
+}
+
+/* 高级配置默认折叠：工具调用/图片输入/思考模式这三项只有少数端点需要调，
+   一律展开会让这个区块比上面所有内容加起来还长。 */
+.ep-advanced { margin-top: 14px; border-top: 1px dashed var(--color-border); padding-top: 10px; }
+.ep-advanced summary {
+    font-size: 12px; font-weight: 600; color: var(--color-text);
+    cursor: pointer; list-style: none;
+}
+.ep-advanced summary::-webkit-details-marker { display: none; }
+.ep-advanced summary::before { content: "▸ "; color: var(--color-text-muted); }
+.ep-advanced[open] summary::before { content: "▾ "; }
+.ep-toggles { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 2px; }
+.ep-toggle {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12.5px; color: var(--color-text); cursor: pointer;
+}
+.ep-toggle input { width: auto; margin: 0; }
+.ep-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+
+.ep-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.ep-actions button {
+    border: 0; background: var(--color-primary); color: #fff; border-radius: 6px;
+    padding: 8px 15px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.ep-actions button:hover:not(:disabled) { background: var(--color-primary-light); }
+.ep-actions button:disabled { opacity: .6; cursor: not-allowed; }
+.ep-actions .ep-secondary {
+    background: transparent; color: var(--color-heading);
+    border: 1px solid var(--color-border);
+}
+.ep-actions .ep-secondary:hover:not(:disabled) { background: var(--color-surface-alt); }
+.ep-actions .ep-danger {
+    background: transparent; color: var(--color-danger);
+    border: 1px solid var(--color-border);
+}
+.ep-actions .ep-danger:hover:not(:disabled) { background: var(--color-surface-alt); }
+
+/* 测试结果提示：成功/失败用颜色区分，用户不用读完整句话就知道结果 */
+#ep-message.is-ok { color: var(--color-success); }
+#ep-message.is-error { color: var(--color-danger); }
 .own-key-detail-actions button:disabled { opacity: .6; cursor: not-allowed; }
 
 .own-key-reconcile { margin-top: 10px; display: grid; gap: 4px; max-height: 200px; overflow-y: auto; font-size: 12px; }

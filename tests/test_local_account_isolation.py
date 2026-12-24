@@ -296,6 +296,11 @@ def test_real_resources_and_every_project_route(isolated, monkeypatch):
                    "/api/auth/accounts/add","/api/auth/accounts/register",
                    "/api/auth/accounts/switch","/api/auth/accounts/forget",
                    "/api/models","/api/chat",
+                   # 用户自定义模型接口：与 /api/models 同层，都是账号级配置。
+                   # 四个端点全部经 _billing_user() 取当前登录用户，未登录 401；
+                   # 读回来的密钥只有 masked（后四位），明文永不回传。
+                   # 它们不挂任何项目——一个人可以带着自己的接口跨项目用。
+                   "/api/models/endpoint","/api/models/endpoint/probe",
                    "/api/discovery/objects","/api/discovery/objects/{object_id}",
                    "/api/discovery/objects/{object_id}/follow","/api/discovery/objects/{object_id}/seen",
                    "/api/discovery/objects/{object_id}/refresh","/api/discovery/attachments",

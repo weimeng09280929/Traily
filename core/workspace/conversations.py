@@ -6,6 +6,7 @@ Local persistence is idempotent; external provider billing is not exactly-once.
 
 from contextlib import closing, contextmanager, ExitStack, nullcontext
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -38,6 +39,8 @@ from core.workspace.service import (
     WorkspaceError,
     RevisionConflict,
 )
+
+logger = logging.getLogger("sra.conversations")
 
 PROCESS_IDENTITY = f"{os.getpid()}:{uuid4().hex}"
 STAGE_AREAS = {
@@ -125,12 +128,18 @@ def encode(value):
 
 
 class ConversationService:
-    def __init__(self, project_id: str, db_path: Path):
+    def __init__(self, project_id: str, db_path: Path, billing_meter=None):
         self.project_id, self.db_path = project_id, Path(db_path)
         self.legacy_id = uuid5(
             NAMESPACE_URL, "scientific-agent:" + project_id + ":history"
         ).hex
         self._workspace_service = None
+        # 整轮计价的回调，签名 ``(conversation_id, request_id) -> dict | None``。
+        # 默认 None 表示这个实例不参与计费——测试、批处理、离线工具构造的
+        # ConversationService 都走这条，行为与改造前完全一致。
+        # 接线在 web 层完成（见 web/conversation_api.build_conversation_router），
+        # 因为只有那里知道当前用户是谁、要去哪个账号库记账。
+        self.billing_meter = billing_meter
 
     @property
     def shared(self):
@@ -1943,11 +1952,17 @@ class ConversationService:
                 quotes or selection.get("comparison") or mode=="model" and selection.get("active")
                 and not context.get("plan_generation")
             ) else []
+            # 本轮消耗的科研点。放在这里算而不是在 generate 里算，是因为
+            # 生成过程中可能发出多次调用（主生成 + 条件修复 + 截断重试），
+            # 只有走到这一步才知道这一轮总共用完了多少 token。
+            # 算不出来（规则回复、未配置计费）就是 None，前端据此不显示。
+            billing = self._meter(cid, rid)
             message = Message(
                 role="assistant",
                 content=draft.reply,
                 area=area,
                 mode=mode,
+                billing=billing,
                 cited_paper_ids=list(dict.fromkeys(
                     [*draft.cited_paper_ids, *(source.paper_id for gap in gaps for source in gap.sources),
                      *(source.paper_id for source in quotes)]
@@ -1973,6 +1988,21 @@ class ConversationService:
                 (now(), cid, rid, token),
             )
             self._touch(conn, cid)
+
+    def _meter(self, cid, rid):
+        """本轮对话的科研点结算；没接线或算不出来时返回 None。
+
+        刻意把异常全部吞掉：计费是「附加信息」，回复本身已经生成好了，
+        不能因为记账失败就把整条回复丢掉——那对用户是净损失。出错时记一条
+        日志，前端只是不显示那个数字。
+        """
+        if self.billing_meter is None:
+            return None
+        try:
+            return self.billing_meter(cid, rid)
+        except Exception:  # noqa: BLE001 - 记账失败不该毁掉已生成的回复
+            logger.warning("本轮科研点结算失败，回复照常保存", exc_info=True)
+            return None
 
     def _fail(self, cid, rid, token, message, code, error_type, reason=None, retry_after=None):
         with self._connection(True) as conn:

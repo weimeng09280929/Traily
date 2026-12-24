@@ -4213,7 +4213,63 @@ app.include_router(build_exports_router(lambda:_CONFIG, _require_project,
     lambda state:_workspace_workflow(state,include_materials=True), download_artifact,
     _make_download, _md_to_docx_response, _md_to_pdf_response))
 
-app.include_router(build_workspace_router(_CONFIG, _require_project,workflow_provider=lambda state:_workspace_workflow(state,include_materials=True)))
+def _chat_billing_meter(project_id: str):
+    """给某个项目的聊天链路构造一个「整轮结算」回调。
+
+    为什么在 web 层接线而不是让 conversations.py 自己去记账：
+    ``ConversationService`` 是纯业务对象，测试、批处理、离线工具都在构造它；
+    让它去碰账号库和用户身份，那些地方全得跟着准备一套假的账号环境。
+    这里返回 None 时（本机免登录 / 公开模式）整条计费链路自动不生效。
+
+    每次调用都重新读余额、重新判断计费模式，而不是把状态缓存起来：
+    用户可能在对话中途换了模型接口或移除了密钥，缓存会让计数口径过期。
+    """
+    if not _needs_login():
+        # local / public 模式没有账号体系，也就没有科研点可扣。
+        return None
+
+    # 用户身份在这里（请求线程内）就取出来钉住，而不是在 meter 里再调
+    # _active_user()。聊天生成会转到后台线程执行，虽然那里复制了 context、
+    # ContextVar 多半还在，但依赖「线程上下文有没有被正确传递」这件事太脆：
+    # 一旦哪次改动换了执行方式，记账就会静默记到别人头上或记不上。
+    user_id = _active_user()
+    if not user_id:
+        return None
+    model_id = _current_request_model() or None
+
+    def meter(conversation_id: str, request_id: str):
+        from core.llm import billing
+
+        return billing.meter_turn(
+            store=_ACCOUNT_STORE,
+            user_id=user_id,
+            config=_CONFIG,
+            db_path=_CONFIG.paths.project_db(project_id),
+            project_id=project_id,
+            # operation_id 与 conversations._complete_attempt 里 AuditScope 的
+            # 命名保持一致，否则汇总不到这一轮的调用记录。
+            operation_id=f"chat:{conversation_id}:{request_id}",
+            model_id=model_id,
+        )
+
+    return meter
+
+
+def _current_request_model() -> str:
+    """本次 HTTP 请求里用户选的模型（中间件已写进 ContextVar）。"""
+    try:
+        from core.llm.registry import REQUEST_MODEL
+
+        return (REQUEST_MODEL.get() or "").strip()
+    except Exception:  # noqa: BLE001 - 拿不到就按默认模型算
+        return ""
+
+
+app.include_router(build_workspace_router(
+    _CONFIG, _require_project,
+    workflow_provider=lambda state: _workspace_workflow(state, include_materials=True),
+    billing_meter=_chat_billing_meter,
+))
 from web.conversation_move_api import build_move_router
 app.include_router(build_move_router(lambda:_CONFIG,_require_project,_check_owner,_active_user,_LOCK))
 
@@ -4763,6 +4819,18 @@ def _credit_summary(user_id: str) -> dict:
     balance = _ACCOUNT_STORE.ensure_credits(user_id, _CONFIG.llm.initial_credits)
     record = _ACCOUNT_STORE.user_key(user_id)
     has_own_key = bool(record and record.get("provider") == "tokendance")
+    endpoint = _ACCOUNT_STORE.user_endpoint(user_id)
+
+    # 计费模式是三态而不是布尔。自定义端点的优先级最高（见 billing.build_registry），
+    # 所以判断顺序也照它来——否则用户在界面上看到「TokenDance 自带密钥」，
+    # 实际调用却走了他的第三方端点，两处说法对不上。
+    if endpoint:
+        billing_mode = "own_endpoint"
+    elif has_own_key:
+        billing_mode = "own_key"
+    else:
+        billing_mode = "site"
+
     return {
         "balance": balance,
         "initial": _CONFIG.llm.initial_credits,
@@ -4773,11 +4841,18 @@ def _credit_summary(user_id: str) -> dict:
         "balance_cny": credits_to_cny(balance),
         "initial_cny": credits_to_cny(_CONFIG.llm.initial_credits),
         "micro_per_credit": 100,
-        # 自带 key 时消耗走用户自己的 TokenDance 余额，本站点数不再减少
-        "billing_mode": "own_key" if has_own_key else "site",
+        # 自带 key / 自带端点时消耗走用户自己的账户，本站点数不再减少
+        "billing_mode": billing_mode,
         "own_key": ({"label": record.get("label") or "",
                      "created_at": int(record.get("created_at") or 0)}
                     if has_own_key else None),
+        # 端点的完整配置（含 masked）不给这里：它有自己的接口 /api/models/endpoint。
+        # credits 只需要知道「有没有」，据此决定文案。
+        "own_endpoint": ({"label": endpoint.get("label") or "",
+                          "model": endpoint.get("model") or "",
+                          "base_url": endpoint.get("base_url") or "",
+                          "created_at": int(endpoint.get("created_at") or 0)}
+                         if endpoint else None),
     }
 
 
@@ -4872,7 +4947,10 @@ def post_chat(body: _ChatBody):
         "model": charge.model,
         "credits": charge.credits,
         "balance": charge.balance,
-        "billing_mode": "own_key" if charge.used_user_key else "site",
+        # 三态：site（扣本站科研点）/ own_key（走用户自己的 TokenDance 额度）
+        # / own_endpoint（走用户自己的第三方端点）。前端据此决定是显示
+        # 「消耗 N 点」还是「未扣本站科研点」。
+        "billing_mode": charge.billing_mode,
         "usage": {"prompt_tokens": charge.prompt_tokens,
                   "completion_tokens": charge.completion_tokens},
     }
@@ -4921,6 +4999,158 @@ def verify_user_key():
     return {"ok": True,
             "balance_cny": round(info["balance_cny"], 2),
             "used_cny": round(info["used_cny"], 2)}
+
+
+# ===== 用户自带的模型接口（任意 OpenAI 兼容端点） =====
+# 与上面的 TokenDance key 并列但独立：一个人可以既填官方 key，又配一个第三方
+# 端点，两条路各自可用。落库前 api_key 加密，读出来只给后端构造 provider 用，
+# 接口层永远只回 masked。
+
+class _EndpointBody(BaseModel):
+    """用户填的自定义接口配置。
+
+    字段与前端设置面板一一对应：地址、密钥、模型名、三个能力开关、协议。
+    ``extra="forbid"`` 是有意的——前端多传一个字段说明前后端版本对不上，
+    与其静默忽略不如直接报错，省得用户以为设置生效了。
+    """
+
+    model_config = {"extra": "forbid"}
+    # 这里刻意**不设** min_length：空值是用户最容易犯的错（漏填某一项），
+    # 而 Pydantic 的长度校验会先于业务校验触发，返回的是一句英文的
+    # "String should have at least 1 character"——用户看不出该改哪一项。
+    # 交给 user_endpoint.validate 统一给出「接口地址不能为空」这种中文提示。
+    # 上限仍然留着，用于挡住超长输入。
+    base_url: str = AuthField(default="", max_length=500)
+    api_key: str = AuthField(default="", max_length=512)
+    model: str = AuthField(default="", max_length=200)
+    label: str = AuthField(default="", max_length=60)
+    tools: bool = False
+    vision: bool = False
+    reasoning: bool = False
+    protocol: str = AuthField(default="chat", max_length=20)
+
+
+def _endpoint_view(record: dict | None) -> dict | None:
+    """把库里的记录转成前端能看的形式。密钥只给后四位。"""
+    if not record:
+        return None
+    from core import user_secrets
+
+    masked = "****"
+    try:
+        masked = user_secrets.mask(user_secrets.unseal(record["sealed"]))
+    except ValueError:
+        # 解不开说明主密钥换过了。不在这里报错：列表接口应该照常返回，
+        # 让用户在界面上看到「已保存但需要重新填密钥」，而不是整页 500。
+        masked = "（无法解密的旧密钥）"
+    return {
+        "base_url": record["base_url"],
+        "model": record["model"],
+        "label": record.get("label") or "",
+        "masked": masked,
+        "tools": bool(record.get("tools")),
+        "vision": bool(record.get("vision")),
+        "reasoning": bool(record.get("reasoning")),
+        "protocol": record.get("protocol") or "chat",
+        "created_at": int(record.get("created_at") or 0),
+    }
+
+
+@app.get("/api/models/endpoint")
+def get_model_endpoint():
+    """读取已保存的自定义接口配置；没有则 ``endpoint`` 为 None。"""
+    user_id = _billing_user()
+    return {"endpoint": _endpoint_view(_ACCOUNT_STORE.user_endpoint(user_id)),
+            "protocols": [{"id": k, "label": v}
+                          for k, v in _endpoint_protocols().items()],
+            "billing_mode": _credit_summary(user_id)["billing_mode"]}
+
+
+def _endpoint_protocols() -> dict:
+    from core.llm.user_endpoint import PROTOCOLS
+
+    return PROTOCOLS
+
+
+@app.post("/api/models/endpoint")
+def put_model_endpoint(body: _EndpointBody):
+    """保存自定义接口配置。
+
+    先规范化 + 校验（地址补 /v1、协议是否支持），再实测一次连通性，
+    通了才落库。这个顺序是刻意的：让用户填完立刻知道地址/模型名/key
+    有没有问题，而不是等到下一次对话才报一个含糊的 502。
+    """
+    from core import user_secrets
+    from core.llm import user_endpoint
+
+    user_id = _billing_user()
+    try:
+        cfg = user_endpoint.validate(user_endpoint.EndpointConfig(
+            base_url=body.base_url, model=body.model, api_key=body.api_key,
+            tools=body.tools, vision=body.vision, reasoning=body.reasoning,
+            protocol=body.protocol, label=body.label,
+        ))
+    except user_endpoint.EndpointError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    result = user_endpoint.probe(cfg)
+    if not result["ok"]:
+        # 502 而不是 422：配置格式本身合法，是上游拒绝了。把上游原文带回去，
+        # 用户才能分清是 key 错、地址错还是模型名错。
+        raise HTTPException(502, f"接口连通性测试未通过：{result['detail']}")
+
+    try:
+        sealed = user_secrets.seal(cfg.api_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    _ACCOUNT_STORE.save_user_endpoint(
+        user_id, base_url=cfg.base_url, model=cfg.model, sealed=sealed,
+        label=cfg.label, tools=cfg.tools, vision=cfg.vision,
+        reasoning=cfg.reasoning, protocol=cfg.protocol,
+    )
+    return {"ok": True,
+            "endpoint": _endpoint_view(_ACCOUNT_STORE.user_endpoint(user_id)),
+            "probe": result,
+            # 保存成功后计费模式立刻变成 own_endpoint：前端据此刷新标识
+            "billing_mode": "own_endpoint"}
+
+
+@app.delete("/api/models/endpoint")
+def delete_model_endpoint():
+    """移除自定义接口，回退到 TokenDance key 或站点共享额度。"""
+    user_id = _billing_user()
+
+    _ACCOUNT_STORE.delete_user_endpoint(user_id)
+    mode = _credit_summary(user_id)["billing_mode"]
+    return {"ok": True, "billing_mode": mode}
+
+
+@app.post("/api/models/endpoint/probe")
+def probe_model_endpoint(body: _EndpointBody):
+    """只测连通性，不保存。
+
+    单独开一个接口而不是让前端「先保存再测」：用户可能只是想确认某个地址
+    能不能用，还不打算换掉当前配置。测完不落库，也不影响现有对话。
+    """
+    from core.llm import user_endpoint
+
+    _billing_user()  # 走登录校验，未登录直接 404
+    try:
+        cfg = user_endpoint.validate(user_endpoint.EndpointConfig(
+            base_url=body.base_url, model=body.model, api_key=body.api_key,
+            tools=body.tools, vision=body.vision, reasoning=body.reasoning,
+            protocol=body.protocol, label=body.label,
+        ))
+    except user_endpoint.EndpointError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    result = user_endpoint.probe(cfg)
+    return {"ok": result["ok"], "detail": result["detail"],
+            "latency_ms": result["latency_ms"],
+            # 把规范化后的地址回给前端，用户填的是 /v1/chat/completions
+            # 时能直接看到系统实际会请求哪个 base
+            "normalized_base_url": cfg.base_url}
 
 
 # ===== TokenDance 深度接入：OAuth 授权 / 密钥状态 / 用量对账 / 站内充值 =====

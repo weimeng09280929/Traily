@@ -489,6 +489,55 @@
         for(const m of rows){if(m.optimistic && [...map.values()].some(old=>!old.optimistic && old.role==="user" && old.request_id===m.request_id))continue;if(m.request_id){for(const [id,old] of map)if(old.optimistic && old.request_id===m.request_id)map.delete(id);}map.set(m.message_id,{...map.get(m.message_id),...m});}
         v.messages=[...map.values()].sort((a,b)=>(a.seq ?? Number.MAX_SAFE_INTEGER)-(b.seq ?? Number.MAX_SAFE_INTEGER));
     }
+    /* 消息卡片底部的「本轮消耗」。
+     *
+     * 三种计费模式说三种话，不能一律显示「消耗 N 点」：
+     *   site         —— 扣本站科研点，显示数字与余额
+     *   own_key      —— 花用户自己的 TokenDance 余额，本站点数不动
+     *   own_endpoint —— 花用户自己的第三方接口额度，同理
+     * 后两种显示 0 点，如果不说清楚，用户会以为系统没记账或者记漏了。
+     *
+     * 折叠成 details 而不是直接铺开：多数人只想知道"这次花了多少"，
+     * token 数、调用次数属于核对时才看的东西，不该占首屏的注意力。
+     */
+    function billingNote(b){
+        const wrap=E("details","ch-billing");
+        const summary=E("summary","ch-billing-summary");
+        const credits=Number(b.credits)||0;
+        if(b.billing_mode==="own_endpoint"){
+            summary.append(E("span","ch-billing-credits ch-billing-own","未扣本站科研点"));
+            summary.append(E("small","","走你自己的接口"));
+        }else if(b.billing_mode==="own_key"){
+            summary.append(E("span","ch-billing-credits ch-billing-own","未扣本站科研点"));
+            summary.append(E("small","","走你自己的密钥"));
+        }else{
+            summary.append(E("span","ch-billing-credits",credits>0?`本次消耗 ${credits.toLocaleString("zh-CN")} 科研点`:"本次未扣科研点"));
+            if(typeof b.balance==="number"){
+                summary.append(E("small",`余额 ${b.balance.toLocaleString("zh-CN")} 点`));
+            }
+            // 余额不够付清这一笔：必须明说，否则用户看到的消耗数字比实际便宜，
+            // 以为一切正常，下次对话才发现余额没了。
+            if(b.shortfall>0){
+                summary.append(E("small","ch-billing-short",`余额不足，未收足 ${b.shortfall.toLocaleString("zh-CN")} 点`));
+            }
+        }
+        wrap.append(summary);
+        // 明细：模型、输入/输出 token、调用次数。缺哪项就不显示哪项，
+        // 免得出现「token 未知」这种更让人疑惑的行。
+        const rows=[];
+        if(b.model)rows.push(["模型",b.model]);
+        if(typeof b.prompt_tokens==="number"||typeof b.completion_tokens==="number"){
+            rows.push(["Token",`输入 ${b.prompt_tokens||0} · 输出 ${b.completion_tokens||0}`]);
+        }
+        if(b.calls>1)rows.push(["模型调用",`${b.calls} 次`]);
+        if(b.note)rows.push(["说明",b.note]);
+        if(rows.length){
+            const list=E("dl","ch-billing-detail");
+            for(const [key,value] of rows){list.append(E("dt","",key),E("dd","",String(value)));}
+            wrap.append(list);
+        }
+        return wrap;
+    }
     function paintMessages(v,{initial=false,prepend=false,force=false}={}){
         if(!current(v))return;
         const box=v.r.messages, top=box.scrollTop, height=box.scrollHeight, near=height-top-box.clientHeight<85;
@@ -512,6 +561,7 @@
             heading.append(E("strong","",m.role==="user" ? "你" : "科研指导"),E("small","",m.historical_project_context ? '历史讨论 · 原项目：'+m.history_project_name+' · '+m.history_project_id.slice(-6) : m.content_source==="teaching_case" ? "案例讲解" : m.research_task_id && m.mode==="rules" ? "规则目录整理 · 非模型内容综合" : m.mode==="rules" ? "规则指导 · 未调用模型" : m.role==="assistant" ? materialLabel : ""));
             const containsPlan=(m.suggestion_ids||[]).some(sid=>v.suggestions.some(s=>s.suggestion_id===sid&&s.plan));
             if(containsPlan && (v.material?.teaching || m.content.length>600)){card.append(heading,E('p','','方案草案已整理。请打开完整方案核对方法、依据与条件，再决定是否采纳。'));const original=E('details','ch-original-response');original.append(E('summary','','查看原回复与完整说明'),rich(visibleContent(v,m.content)));card.append(original);}else card.append(heading,rich(m.research_task_id ? m.content : visibleContent(v,m.content)));
+            if(m.billing)card.append(billingNote(m.billing));
             if(m.direction_discovery)card.append(directionCards(v,m));
             if(m.delivery_warnings?.length){const warning=E('details','ch-delivery-warning');warning.append(E('summary','',m.delivery_warnings.some(n=>n.includes('推荐说明'))?'回答已保存，部分推荐说明已省略':'回答已保存，部分操作未提供'));for(const note of m.delivery_warnings)warning.append(E('p','',note));card.append(warning);}
             const proposals=(m.suggestion_ids || []).map(id=>v.suggestions.find(s=>s.suggestion_id===id)).filter(Boolean);
@@ -630,6 +680,10 @@
             merge(v,data.messages);if(data.next_after===null)break;last=data.next_after;
         }
         paintMessages(v);
+        // 消息里带了本轮结算结果，说明科研点已经扣过了：
+        // 立刻刷一次徽章，别让用户等到下次开抽屉才看到余额变化。
+        // 只在这批新消息里真出现 billing 时才拉，避免每轮都多一个请求。
+        if(v.messages.some(m=>m.billing))window.SRA_CREDITS?.refresh?.();
     }
     async function refreshMaterials(v,{append=false}={}){
         if(!v.pid)return;

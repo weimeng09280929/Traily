@@ -79,7 +79,8 @@ class GuideRequest(Contract):
 
 
 def build_workspace_router(
-    config, require_project, registry_factory=None, workflow_provider=None
+    config, require_project, registry_factory=None, workflow_provider=None,
+    billing_meter=None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/projects", tags=["research-workspace"])
 
@@ -219,7 +220,8 @@ def build_workspace_router(
     )
     router.include_router(
         build_conversation_router(
-            config, require_project, generator, task_starter=task_starter
+            config, require_project, generator, task_starter=task_starter,
+            billing_meter=billing_meter,
         )
     )
 

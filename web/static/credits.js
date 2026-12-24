@@ -123,6 +123,13 @@
     if (billing_mode === 'own_key') {
       modeEl.textContent = '正在用你自己的密钥（不消耗科研点）';
       hintEl.textContent = '费用从你的 TokenDance 账户直接扣除，本站科研点保持不变。';
+    } else if (billing_mode === 'own_endpoint') {
+      // 三态而不是两态：自定义接口和 TokenDance 密钥都"不扣本站点数"，
+      // 但用户需要知道具体走的是哪一条，否则改了接口却看到"用你自己的密钥"
+      // 会以为设置没生效。
+      modeEl.textContent = '正在用你自己的模型接口（不消耗科研点）';
+      hintEl.textContent = '费用从你自己的接口账户扣除，本站科研点保持不变。'
+        + (state.own_endpoint?.model ? `当前模型：${state.own_endpoint.model}。` : '');
     } else {
       // 不把点数折算成人民币：站内一律用「科研点」这一种单位，
       // 混着显示钱会让人下意识拿它跟别家的按量计价比，反而更困惑。
@@ -131,9 +138,12 @@
         ? '余额不多了。可以接入自己的 TokenDance 密钥继续使用，不会消耗科研点。'
         : '一次普通对话约 3～7 点，旗舰模型约 100～150 点。日常检索建议用快速档。';
     }
-    badge.textContent = billing_mode === 'own_key' ? '自有密钥' : `科研点 ${balance.toLocaleString('zh-CN')}`;
+    const own = billing_mode === 'own_key' || billing_mode === 'own_endpoint';
+    badge.textContent = billing_mode === 'own_endpoint' ? '自有接口'
+      : billing_mode === 'own_key' ? '自有密钥'
+      : `科研点 ${balance.toLocaleString('zh-CN')}`;
     badge.classList.toggle('is-low', billing_mode === 'site' && balance < 100);
-    badge.classList.toggle('is-own', billing_mode === 'own_key');
+    badge.classList.toggle('is-own', own);
   }
 
   function paintOwnKey() {
@@ -490,6 +500,7 @@
     }
     paintBalance();
     paintOwnKey();
+    loadEndpoint();
     api('/api/credits/usage?limit=15').then(d => paintUsage(d.items)).catch(() => {});
     if (!modelsLoaded) {
       try {
@@ -1127,6 +1138,171 @@
   ownKeyTopupCreate.addEventListener('click', createTopup);
 
   // 设置面板之外，公开一个读取所选模型的入口，供其他脚本调用
+  /* ===== 自定义模型接口（任意 OpenAI 兼容端点） =====
+   *
+   * 三个操作对应后端三个端点，语义刻意分开：
+   *   POST   /api/models/endpoint/probe  只测试，不保存
+   *   POST   /api/models/endpoint        测试通过才保存
+   *   DELETE /api/models/endpoint        移除
+   *
+   * 「仅测试连通性」是必须有的：用户可能只想确认某个地址能不能用，
+   * 还不打算换掉当前配置。如果只有「保存」一个按钮，他要么不敢试，
+   * 要么试一次就把现有配置覆盖了。
+   */
+  const epStatus = document.getElementById('endpoint-status');
+  const epBaseUrl = document.getElementById('ep-base-url');
+  const epApiKey = document.getElementById('ep-api-key');
+  const epModel = document.getElementById('ep-model');
+  const epTools = document.getElementById('ep-tools');
+  const epVision = document.getElementById('ep-vision');
+  const epReasoning = document.getElementById('ep-reasoning');
+  const epProtocol = document.getElementById('ep-protocol');
+  const epProtocolHint = document.getElementById('ep-protocol-hint');
+  const epSave = document.getElementById('ep-save');
+  const epTest = document.getElementById('ep-test');
+  const epRemove = document.getElementById('ep-remove');
+  const epMessage = document.getElementById('ep-message');
+
+  let endpointState = null;
+
+  function epPayload() {
+    return {
+      base_url: epBaseUrl.value.trim(),
+      api_key: epApiKey.value.trim(),
+      model: epModel.value.trim(),
+      label: '',
+      tools: epTools.checked,
+      vision: epVision.checked,
+      reasoning: epReasoning.checked,
+      protocol: epProtocol.value,
+    };
+  }
+
+  function epNotify(text, kind) {
+    if (!epMessage) return;
+    epMessage.textContent = text || '';
+    epMessage.className = 'credit-hint' + (kind ? ' is-' + kind : '');
+  }
+
+  function epSetBusy(busy, label) {
+    [epSave, epTest, epRemove].forEach(btn => { if (btn) btn.disabled = busy; });
+    if (epSave) epSave.textContent = busy && label === 'save' ? '测试中…' : '保存并测试';
+    if (epTest) epTest.textContent = busy && label === 'test' ? '测试中…' : '仅测试连通性';
+  }
+
+  function paintEndpoint() {
+    if (!epStatus) return;
+    epStatus.textContent = '';
+    if (endpointState) {
+      const chip = document.createElement('span');
+      chip.className = 'own-key-chip';
+      chip.textContent = endpointState.label
+        ? `已接入：${endpointState.label}`
+        : `已接入：${endpointState.model || '自定义接口'}`;
+      epStatus.append(chip);
+      // 已保存时把地址和模型回填进输入框，用户想改某一项直接改，
+      // 不用重新把整份配置再敲一遍。密钥不回填，只提示已保存。
+      epBaseUrl.value = endpointState.base_url || '';
+      epModel.value = endpointState.model || '';
+      epTools.checked = !!endpointState.tools;
+      epVision.checked = !!endpointState.vision;
+      epReasoning.checked = !!endpointState.reasoning;
+      epProtocol.value = endpointState.protocol || 'chat';
+      epApiKey.value = '';
+      epApiKey.placeholder = endpointState.masked
+        ? `已保存 ${endpointState.masked}，填新值可覆盖`
+        : '输入你的 API Key';
+      epRemove.hidden = false;
+    } else {
+      epStatus.textContent = '当前未接入自定义接口。';
+      epApiKey.placeholder = '输入你的 API Key';
+      epRemove.hidden = true;
+    }
+    epProtocolHint.hidden = epProtocol.value !== 'responses';
+    epProtocolHint.textContent = epProtocol.value === 'responses'
+      ? '本系统尚未适配 Responses API 的请求结构，选它会在保存时被拒绝。'
+      : '';
+  }
+
+  async function loadEndpoint() {
+    if (!epStatus) return;
+    try {
+      const data = await api('/api/models/endpoint');
+      endpointState = data.endpoint || null;
+      paintEndpoint();
+    } catch (_) {
+      // 未登录时静默：登录页没有这个面板
+    }
+  }
+
+  async function epRun(mode) {
+    const body = epPayload();
+    // 已保存过、只是改地址或模型时，key 输入框是空的（我们从不回填明文）。
+    // 这时不该报"API Key 不能为空"，而是提示用户重新填——静默拿旧 key
+    // 去测一个改了地址的配置，测出来的结果和实际保存的也会不一致。
+    if (!body.api_key && endpointState) {
+      epNotify('修改配置需要重新填写 API Key（已保存的密钥不会回显）。', 'error');
+      epApiKey.focus();
+      return;
+    }
+    if (!body.base_url) { epNotify('请填写接口地址。', 'error'); epBaseUrl.focus(); return; }
+    if (!body.model) { epNotify('请填写模型名称。', 'error'); epModel.focus(); return; }
+    if (!body.api_key) { epNotify('请填写 API Key。', 'error'); epApiKey.focus(); return; }
+
+    epSetBusy(true, mode);
+    epNotify(mode === 'save' ? '正在测试接口连通性…' : '正在测试…');
+    try {
+      if (mode === 'test') {
+        const result = await api('/api/models/endpoint/probe', {
+          method: 'POST', body: JSON.stringify(body),
+        });
+        epNotify(result.ok
+          ? `连通正常 · ${result.latency_ms}ms · 实际请求 ${result.normalized_base_url}`
+          : `测试未通过：${result.detail}`, result.ok ? 'ok' : 'error');
+      } else {
+        const result = await api('/api/models/endpoint', {
+          method: 'POST', body: JSON.stringify(body),
+        });
+        endpointState = result.endpoint || null;
+        epApiKey.value = '';
+        paintEndpoint();
+        epNotify(`已保存，连通正常（${result.probe?.latency_ms ?? '?'}ms）。之后的对话会走这个接口。`, 'ok');
+        // 计费模式变了，徽章要立刻改口径（从「科研点 N」变成「自有接口」）
+        await refresh();
+      }
+    } catch (error) {
+      epNotify(error.message, 'error');
+    } finally {
+      epSetBusy(false);
+    }
+  }
+
+  if (epSave) epSave.addEventListener('click', () => epRun('save'));
+  if (epTest) epTest.addEventListener('click', () => epRun('test'));
+  if (epRemove) {
+    epRemove.addEventListener('click', async () => {
+      if (!confirm('移除后对话会回退到 TokenDance 密钥或本站科研点，确定吗？')) return;
+      epSetBusy(true);
+      try {
+        await api('/api/models/endpoint', { method: 'DELETE' });
+        endpointState = null;
+        epBaseUrl.value = '';
+        epModel.value = '';
+        epApiKey.value = '';
+        epTools.checked = epVision.checked = epReasoning.checked = false;
+        epProtocol.value = 'chat';
+        paintEndpoint();
+        epNotify('已移除自定义接口。', 'ok');
+        await refresh();
+      } catch (error) {
+        epNotify(error.message, 'error');
+      } finally {
+        epSetBusy(false);
+      }
+    });
+  }
+  if (epProtocol) epProtocol.addEventListener('change', paintEndpoint);
+
   window.SRA_CREDITS = {
     refresh,
     open: openDrawer,
