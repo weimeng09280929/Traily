@@ -52,11 +52,15 @@ DATA_SOURCES: list[dict] = [
     {
         "name": "Sciverse",
         "category": "retrieval_api",
-        "url": "https://www.sciverse.com/",
-        "license": "需 SCIVERSE_API_TOKEN，凭 token 学术使用",
-        "access": "需要 token",
+        # 官方域名是 sciverse.space（.com 是另一家无关站点）。
+        "url": "https://sciverse.space/",
+        "license": "需 SCIVERSE_API_TOKEN，凭 token 学术使用；有基础试用额度",
+        "access": "需要 token（控制台免费创建，默认 30 次/分钟）",
         "env_key": "SCIVERSE_API_TOKEN",
-        "usage": "discovery 阶段：证据片段级检索，为构效关系发现提供原文锚点",
+        "usage": (
+            "证据片段级检索（带 doc_id / page_no / section_path，可回读原文）"
+            "+ 字段化元数据筛选 + 引用/被引/相关工作分页"
+        ),
         "required": False,
         "fallback": "无 token / 不可用时跳过，evidence_chain 仅来自 arxiv + S2",
     },

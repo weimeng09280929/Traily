@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from core.config import GlobalConfig, ProjectPaths
 from core.knowledge import KnowledgeStore
 from core.knowledge.domain_profile import get_domain_profile, build_domain_hint
-from core.research_scope import PUBLIC_DOMAINS, normalize_public_domain
+from core.research_scope import LEGACY_DOMAINS, PUBLIC_DOMAINS, normalize_public_domain
 from core.workspace.guide import build_guide_system
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,10 +55,14 @@ def scoped_api(tmp_path, monkeypatch):
 
 
 def test_public_catalog_matches_both_creation_forms():
+    # 对外只开放三个方向：计算机 / AI / 安全。其余六个是上一代系统的历史
+    # 领域，仍能识别、仍能读历史项目，但不再出现在任何新建入口里。
     assert set(PUBLIC_DOMAINS) == {
         "computer_science",
         "ai",
         "security",
+    }
+    assert set(LEGACY_DOMAINS) == {
         "engineering",
         "materials",
         "physics",
@@ -66,6 +70,8 @@ def test_public_catalog_matches_both_creation_forms():
         "energy",
         "mathematics",
     }
+    # 两张表不能有交集，否则 normalize 的分支顺序会决定成败。
+    assert not set(PUBLIC_DOMAINS) & set(LEGACY_DOMAINS)
     js = (ROOT / "web/static/app.js").read_text(encoding="utf-8")
     catalog = js.split("const RESEARCH_DOMAINS = [", 1)[1].split("];", 1)[0]
     assert (
@@ -78,6 +84,10 @@ def test_public_catalog_matches_both_creation_forms():
         dict(re.findall(r'<option value="([^"]+)">([^<]+)</option>', select))
         == PUBLIC_DOMAINS
     )
+    # 历史领域绝不能漏进任何一个新建下拉框——漏一个就等于悄悄恢复开放。
+    for legacy in LEGACY_DOMAINS:
+        assert f'value: "{legacy}"' not in catalog, legacy
+        assert f'value="{legacy}"' not in select, legacy
     assert 'id: "domain-custom-input"' not in js
     assert "也可换任意领域" not in js
 
@@ -88,18 +98,13 @@ def test_public_catalog_matches_both_creation_forms():
         "ai",
         "computer_science",
         "security",
-        "engineering",
-        "materials",
-        "physics",
-        "chemistry",
-        "energy",
-        "mathematics",
         "",
         "cs",
         "人工智能",
-        "MATH",
-        "材料科学",
+        # 历史领域名可以当别名识别，但**落到 history 域时会被拒**——见下面的
+        # legacy 用例。这里只保留真正能新建的写法：细方向逃生口。
         "stem:LLZO 固态电解质",
+        "stem:大模型评测集构建",
     ],
 )
 def test_create_canonical_stem_domain_and_persist(scoped_api, domain):
@@ -128,6 +133,16 @@ def test_create_canonical_stem_domain_and_persist(scoped_api, domain):
         "stem:炸药化学",
         "stem:无法识别的方向",
         "stem:",
+        # 六个历史领域：仍能识别、历史项目仍可读，但不再接受新建。
+        "engineering",
+        "materials",
+        "physics",
+        "chemistry",
+        "energy",
+        "mathematics",
+        "MATH",
+        "材料科学",
+        " Materials Science ",
     ],
 )
 def test_unsupported_create_is_rejected_before_project_write(scoped_api, domain):
@@ -227,8 +242,11 @@ def test_guidance_states_capability_boundary(area):
 
 
 def test_aliases_and_unrecognized_custom_do_not_infer_wrong_discipline():
-    assert normalize_public_domain(" Materials Science ") == "materials"
+    # 历史领域名仍能识别（domain_profile 取画像要靠别名表），但不再放行新建。
+    with pytest.raises(ValueError, match="历史"):
+        normalize_public_domain(" Materials Science ")
     assert normalize_public_domain("stem:LLZO 固态电解质") == "stem:LLZO 固态电解质"
-    assert normalize_public_domain("物理学") == "physics"
+    with pytest.raises(ValueError, match="历史"):
+        normalize_public_domain("物理学")
     with pytest.raises(ValueError, match="澄清"):
         normalize_public_domain("stem:我还不知道")

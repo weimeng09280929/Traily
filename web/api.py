@@ -1191,7 +1191,7 @@ def run_topic_discovery(project_id: str, req: TopicDiscoveryRequest) -> dict:
         )
     store = KnowledgeStore(_CONFIG.paths.project_db(project_id))
     resume = state.status != "created" or bool(store.get_kv("pipeline.context.v1"))
-    # 不允许通过该接口把历史非计算机项目静默改为另一领域。
+    # 不允许通过该接口把历史领域（材料／物理等上一代系统的领域）静默改为另一领域。
     _public_domain(state.domain)
     domain = _public_domain((req.domain or "").strip() or state.domain)
     with _LOCK:

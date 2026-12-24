@@ -78,10 +78,14 @@ from core.tools.materials_db_gap import (
 from core.tools.sciverse_search import (
     SciverseEvidence,
     agentic_search as sciverse_agentic_search,
+    available_field_names as sciverse_available_fields,
+    build_year_filter as sciverse_year_filter,
     is_available as sciverse_is_available,
     meta_catalog as sciverse_meta_catalog,
     meta_search as sciverse_meta_search,
+    paper_relations as sciverse_paper_relations,
     read_content as sciverse_read_content,
+    read_full_text as sciverse_read_full_text,
 )
 from core.tools.semantic_scholar import S2Paper, search_semantic_scholar
 from core.tools.journal_quality import JournalQuality, enrich_paper_quality, lookup_journal_quality, build_pdf_url
@@ -104,9 +108,13 @@ __all__ = [
     "search_semantic_scholar",
     "SciverseEvidence",
     "sciverse_agentic_search",
+    "sciverse_available_fields",
     "sciverse_meta_catalog",
     "sciverse_meta_search",
+    "sciverse_paper_relations",
     "sciverse_read_content",
+    "sciverse_read_full_text",
+    "sciverse_year_filter",
     "sciverse_is_available",
     "split_into_chunks",
     "RunResult",

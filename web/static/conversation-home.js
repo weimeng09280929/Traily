@@ -74,7 +74,7 @@
     function notice(v,text){if(!current(v))return;v.r.error.hidden=!text;v.r.error.textContent=text;}
     function saveDraft(v){store.set(draftKey(v),{text:v.r.input.value,settings:readSettings(v),domain:v.r.domain.value,domainConfirmed:v.domainConfirmed===true,selectedItemId:v.selectedItemId || null,paperIds:v.paperIds.slice(),planRequest:v.planRequest || null,planMethod:v.r.planMethod?.value || ""});}
     function compactName(text,fallback){
-        const topic=text.match(/(?:联邦学习|大模型|机器学习|固态电解质|硫化物|量子|机器人|图神经网络)[^，,。！？\n；;]{0,12}/)?.[0];
+        const topic=text.match(/(?:联邦学习|大模型|机器学习|深度学习|隐私计算|对抗攻击|漏洞挖掘|程序分析|软件测试|检索增强|图神经网络|编译器|分布式系统|联邦学习)[^，,。！？\n；;]{0,12}/)?.[0];
         const cleaned=(topic || text.replace(/^.*?(?:感兴趣的方向是|研究主题是|研究方向是)[：:]?/,'')) .replace(/\s+/g," ").replace(/^(这是我第一次做研究[，,]?|我目前的研究问题是[：:]?|我想(?:研究|了解|做)|请(?:你|帮我)?(?:检索|搜索|分析|讨论|研究)?|帮我(?:检索|查找|分析))\s*/g,"").split(/[。！？\n]/)[0].split(/[，,；;]|(?:并且|并整理|并分析|想请你|请帮我)/)[0].trim();
         if(/第一次|没(?:有)?(?:方向|经验)|带我|新手|你好|不确定/.test(cleaned))return fallback;
         return cleaned.length>=3 && [...cleaned].length<=24 ? cleaned : fallback+" · "+new Date().toLocaleDateString("zh-CN",{month:"numeric",day:"numeric"});
@@ -1595,7 +1595,7 @@
             const dialog=E('dialog','case-dialog'),select=E('select');select.setAttribute('aria-label','确认研究领域');select.append(new Option('请选择最贴近的领域',''));
             for(const d of g.cap?.domains||[])select.add(new Option(d.label,d.value));
             // A local suggestion is not a persisted user fact until confirmed.
-            const text=v.r.input.value;const guess=/联邦学习|大模型|人工智能|机器学习/.test(text)?'ai':/硫化物|材料|电解质/.test(text)?'materials':'';
+            const text=v.r.input.value;const guess=/联邦学习|大模型|人工智能|机器学习|RAG|智能体/.test(text)?'ai':/漏洞|攻击|隐私|威胁模型|密码/.test(text)?'security':/软件|系统|数据库|测试|性能/.test(text)?'computer_science':'';
             if([...select.options].some(o=>o.value===guess))select.value=guess;
             const finish=ok=>{dialog.close();dialog.remove();resolve(ok);};
             dialog.append(E('h3','','确认一个研究领域'),E('p','','只用于选择合适的研究支持，不改变你提供的条件；其他讨论设置可稍后调整。'),select,button('确认并继续提交',()=>{if(!select.value){select.focus();return;}v.r.domain.value=select.value;v.domainConfirmed=true;saveDraft(v);finish(true);}),button('返回编辑，不创建项目',()=>finish(false)));

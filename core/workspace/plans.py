@@ -199,7 +199,7 @@ def build_plan_context(service, workspace, context, text, req, draft_revision=No
     return result
 
 
-PLAN_PROMPT = """【理工科方案生成 stem-plan-v1】
+PLAN_PROMPT = """【研究方案生成 stem-plan-v1】
 只有 plan_generation.allowed=true 且用户明确要求制定/修订时生成。返回专用方案对象，顶层只有 title、sections、conditions、method_details、unconfirmed。
 问题、方法类型、修订目标、版本和参考来源由服务端绑定。不要输出这些身份字段，不生成候选问题、推荐回复、按钮、reply 或 suggestions。
 九个章节 sections 各一次：objective,related_work,hypothesis,conditions,method,validation,feasibility,limitations,references。每条陈述选择 user/literature/proposal/unverified 的一种。

@@ -1,4 +1,14 @@
-"""Local, edition-independent study choices and separately verified team evidence."""
+"""Local, edition-independent study choices and separately verified team evidence.
+
+注意 ``project_domain`` 与 ``core/research_scope.PUBLIC_DOMAINS`` 是两件事：
+
+- 目录只负责把「我是学环境科学的」翻成可选的起步方向，**不代表该领域开放新建**；
+- 若某专业的 ``project_domain`` 已退为历史领域（当前 ``environmental-science``
+  指向 ``engineering``），前端 ``statedMajorDomain`` 会因为下拉框里没有这个
+  值而不自动填充，改为让用户从开放领域里选——不会静默创建无法运行的项目。
+
+因此这里**不回改目录数据**：历史专业照样能识别、能看方向，只是落不到新项目上。
+"""
 
 from functools import lru_cache
 import json

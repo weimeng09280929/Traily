@@ -754,7 +754,7 @@
     // ===== 页面渲染入口 =====
 
     // 流程导航条：按项目真实运行顺序（人工确认节点用 👤 标记）
-    // 与领域无关：同一套流程可跑材料、生物、医学、AI 等任意研究方向
+    // 与领域无关：同一套流程可跑计算机、AI、安全等任意研究方向
     // 自动节点合并为阶段产出：论文浏览=抓取+筛选+入库+知识抽取，研究缺口=交叉验证+缺口识别
     const FLOW_STEPS = [
         { label: "选题探索", page: "topic-discovery", human: false, nodes: ["trend_fetch", "trend_analysis", "topic_recommend"], stage: "topic_discovery" },
@@ -1416,24 +1416,25 @@
 
     // ===== 1. 项目创建页 =====
 
-    // 理工科领域与研究方法分开；与服务端公开范围保持一致。
+    // 新建项目可选的三个方向；与服务端 core/research_scope.py 的 PUBLIC_DOMAINS
+    // 一一对应（tests/test_research_scope.py 会逐项比对，改动要两边同步）。
     const RESEARCH_DOMAINS = [
         { value: "computer_science", label: "软件工程与计算机系统", hint: "软件测试、程序分析、数据库、系统可靠性与性能评估" },
         { value: "ai", label: "AI 与机器学习", hint: "模型与算法、RAG、科研 Agent、公开数据上的复现与评测" },
         { value: "security", label: "计算机安全与隐私", hint: "威胁模型、防护效果与代价；仅限公开数据、模拟环境或明确授权的测试" },
-        { value: "engineering", label: "工程与技术", hint: "计算、理论或实验设计；具体方法需确认" },
-        { value: "materials", label: "材料科学", hint: "材料问题与证据；仅规划，不提供湿实验或操作指导" },
-        { value: "physics", label: "物理学", hint: "理论、计算或实验设计不能仅按学科决定" },
-        { value: "chemistry", label: "化学", hint: "研究问题、理论或计算与测量规划；不提供危险操作" },
-        { value: "energy", label: "能源", hint: "能源系统、模型与方案可行性" },
-        { value: "mathematics", label: "数学", hint: "定义、假设、证明路线和反例" },
     ];
-    const RESEARCH_SCOPE_NOTICE = "当前开放九个理工领域，支持计算研究、理论研究与实验研究设计（仅规划）。流程止于研究方案，不执行实验或生成结果，不保证创新成立。暂不支持医学、临床、人体、药物、湿实验及具体危险操作指导。历史项目与材料保留。";
+    // 上一代系统开放过、当前不再开放新建的领域。只用于把历史项目的
+    // domain 值翻成人话，不进下拉框、也不参与任何新建校验。
+    const LEGACY_DOMAIN_LABELS = {
+        engineering: "工程与技术", materials: "材料科学", chemistry: "化学与化工",
+        physics: "物理学", energy: "能源与环境", mathematics: "数学",
+        biology: "生命科学", medicine: "医学与药学",
+    };
+    const RESEARCH_SCOPE_NOTICE = "当前面向计算机科学、人工智能与计算机安全三个方向，支持计算研究、理论研究与实验研究设计（仅规划）。流程止于研究方案，不执行实验或生成结果，不保证创新成立。暂不支持医学、临床、人体、药物、湿实验及具体危险操作指导。历史项目与材料保留，可继续查看导出。";
 
     function domainLabel(value) {
         const hit = RESEARCH_DOMAINS.find(d => d.value === value);
-        const legacy = {materials:"材料科学",chemistry:"化学与化工",biology:"生命科学",medicine:"医学与药学",physics:"物理学",energy:"能源与环境"};
-        return hit ? hit.label : value ? `${legacy[value] || value}（历史领域）` : "未指定（历史项目）";
+        return hit ? hit.label : value ? `${LEGACY_DOMAIN_LABELS[value] || value}（历史领域）` : "未指定（历史项目）";
     }
 
     function renderCreate(content) {
@@ -2130,7 +2131,7 @@
             el("p", { class: "muted small" }, RESEARCH_SCOPE_NOTICE),
         ]);
         if (legacyOutsideScope) {
-            card.appendChild(el("p", {class:"alert alert-warning"}, "当前项目属于暂未开放的历史领域。已有推荐和材料仍可查看；如需计算机研究，请新建项目，不会改写本项目。"));
+            card.appendChild(el("p", {class:"alert alert-warning"}, "当前项目属于上一代系统开放、现已暂停新建的历史领域。已有推荐和材料仍可查看导出；如需继续做计算机、AI 或安全方向，请新建项目，不会改写本项目。"));
         } else if (status && !["running", "pending_human"].includes(status.status)) {
             card.appendChild(el("button", {class:"btn btn-secondary",onclick:retryTopicDiscovery}, "继续探索选题"));
         }
@@ -4954,7 +4955,7 @@
             ["M5 分段起草", "先写最熟部分，每段一个中心句，论断挂证据", "每段可提炼一句话要点"],
             ["M6 分析深化", "从描述现象推进到解释机制，问题-原因-证据-结论对齐", "对照表里没有对不上的行"],
             ["M7 自检审计", "逆向提纲、贡献兑现、逐句回溯证据、读者测试", "审计问题清单清零"],
-            ["M8 领域适配", "按领域口径检查（材料：计算预测 vs 实验验证；ML 攻防：威胁模型、基线、消融）", "领域审稿人挑不出口径硬伤"],
+            ["M8 领域适配", "按领域口径检查（系统/软件：负载与复现环境；ML 攻防：威胁模型、基线、消融）", "领域审稿人挑不出口径硬伤"],
             ["M9 文风格式", "面向评委用自然第一人称叙事；学术正文遵循 venue 惯例", "没有标题堆叠式 AI 腔"],
         ].forEach(([t, d, c]) => {
             modCard.appendChild(el("div", { class: "method-stage" }, [
