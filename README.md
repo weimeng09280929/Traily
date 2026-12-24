@@ -1,10 +1,10 @@
-# Scientific Agent · 科研方案工作台
+# Traily 研迹
 
-> 面向理工科研究者的智能科研工作台：从一篇论文、一个兴趣或一个问题出发，通过**有来源、可追溯的人机协作对话**，产出**可修订、可采纳、可下载**的研究方案。
+> 从专业、兴趣或一篇论文出发，查阅发表出处，了解研究团队和竞赛榜题。在研究对话里对照原文、保存线索，逐步形成自己的研究问题。
 
 [核心亮点](#核心亮点) · [技术栈](#技术栈) · [系统架构](#系统架构) · [核心功能](#核心功能) · [关键技术设计](#关键技术设计) · [快速开始](#快速开始) · [项目结构](#项目结构)
 
-![Scientific Agent 工作台界面示意](docs/images/workbench.png)
+![Traily 研迹 工作台界面示意](docs/images/workbench.png)
 
 ## 核心亮点
 
@@ -98,6 +98,8 @@ flowchart TB
 
 ## 快速开始
 
+Windows 本地环境安装完成后，可双击 [Traily 研迹.cmd](Traily%20研迹.cmd) 启动账号版，打开 [Traily 研迹](http://127.0.0.1:8077/)。此入口沿用现有本地账号目录，默认关闭外部检索与模型调用。
+
 需要 **Git** 和 **Python 3.10+**。前端由后端直接提供，无需单独构建。
 
 ```powershell
@@ -146,4 +148,6 @@ python -m venv venv
 
 - [安装与模型配置](docs/getting-started.md)
 - [使用指南](docs/user-guide.md)
+- [管理员后台](docs/admin-console.md)
+- [TokenDance 接入](docs/tokendance-integration.md)
 - [开发者代码维基](docs/code-wiki/README.md)

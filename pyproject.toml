@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "scientific-research-agent-sys"
 version = "0.1.0"
-description = "科研方案工作台：通过多会话对话、文献依据与明确采纳，形成可审阅和导出的理工科研究方案"
+description = "Traily 研迹"
 requires-python = ">=3.10"
 readme = "README.md"
 license = {text = "MIT"}

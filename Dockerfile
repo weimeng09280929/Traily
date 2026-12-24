@@ -1,4 +1,4 @@
-# 科研论文 Agent 系统 — Hugging Face Spaces 部署镜像
+# Traily 研迹 — Hugging Face Spaces 部署镜像
 # 基于 Python 3.10 slim（本项目要求 >= 3.10）
 FROM python:3.10-slim
 

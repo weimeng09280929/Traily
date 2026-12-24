@@ -1,4 +1,4 @@
-/* 科研 Agent 系统前端逻辑 —— 单页应用，原生 JS 实现 */
+/* Traily 研迹前端逻辑 —— 单页应用，原生 JS 实现 */
 (function () {
     "use strict";
 
@@ -434,7 +434,7 @@
             notes: "灵感笔记",
             human: "人工节点交互",
         };
-        const title = titles[page] || "科研 Agent 系统";
+        const title = titles[page] || "Traily 研迹";
         const topbarTitle = document.getElementById("topbar-title");
         if (topbarTitle) topbarTitle.textContent = title;
         renderPage();

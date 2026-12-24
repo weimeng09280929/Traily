@@ -108,8 +108,23 @@ tmp/
 .sra-instance.lock
 docs/demo-screenshots/
 
+# 端到端验证的临时产物：一次性脚本、假账号库、截图，不入库
+_e2e_*.py
+_e2e_*.cjs
+_e2e_*.log
+_e2e_tmp/
+
 # docs 仅保留 Markdown 文档与必要配图；浏览器验收记录、真实请求正文、下载文献不入库
 docs/**/*
 !docs/**/
 !docs/**/*.md
 !docs/images/**
+
+# WorkBuddy 工具产物：应用卡与画布工程，内容是本机绝对路径，
+# 换一台机器就是错的，属于"这台机器上的东西"，不入库。
+.wbapp_*.genie
+*.miora
+
+# 历史遗留的临时截图（根目录散落，不属于源码）
+_gap_page.png
+_hyp_score_page.png
