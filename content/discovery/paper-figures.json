@@ -1,0 +1,30 @@
+{
+  "doi:10.3389/fmars.2017.00236": {
+    "id": "fmars-2017-00236-f4-v1",
+    "work_key": "doi:10.3389/fmars.2017.00236",
+    "label": "图 4",
+    "question": "能提前一个月预测赤道太平洋的叶绿素变化吗？",
+    "reason": "这篇论文把赤道太平洋的卫星观测和预测曲线放在同一张图里。你可以先看预测有没有跟上观测的变化。",
+    "short_caption": "2012—2015 年赤道太平洋叶绿素浓度 · 卫星观测与预测的比较",
+    "caption": "Chlorophyll concentration in the Equatorial Pacific (10°S–10°N) for the period 2012–2015 from S-NPP VIIRS (black), individual forecasts (gray) and the 1-month lead chlorophyll concentration of every forecast (blue). The last forecast is highlighted in red.",
+    "task": "黑线是 S-NPP VIIRS 卫星观测，蓝线把每次预报提前一个月的结果连起来。沿横轴先找一段两条线一起上升的时间，再找一段走势分开的时间。",
+    "legend": [
+      {"pattern": "黑(?:色)?(?:的)?线|black", "text": "黑线表示 S-NPP VIIRS 卫星观测到的叶绿素浓度。"},
+      {"pattern": "蓝(?:色)?(?:的)?线|blue", "text": "蓝线连接每次预报中提前一个月的叶绿素浓度预测值。"},
+      {"pattern": "灰(?:色)?(?:的)?线|gray|grey", "text": "灰线表示各次单独的预报。一条灰线展示一次预报在随后几个月给出的叶绿素浓度。"},
+      {"pattern": "红(?:色)?(?:的)?线|red", "text": "红线突出显示最后一次预报。"}
+    ],
+    "further_reading": "要了解每次预报怎样启动，可以看 Materials and Methods。要判断预测有多准，可以看 Results and Discussion 的 General Skill of the Forecasts 小节与表 2。",
+    "authors": ["Cecile S. Rousseaux", "Watson W. Gregg"],
+    "year": 2017,
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "license_source": "https://www.frontiersin.org/journals/marine-science/articles/10.3389/fmars.2017.00236/full",
+    "source_url": "https://www.frontiersin.org/journals/marine-science/articles/10.3389/fmars.2017.00236/full#F4",
+    "original_url": "https://www.frontiersin.org/files/Articles/269656/xml-images/fmars-04-00236-g0004.webp",
+    "asset_url": "/static/assets/paper-figures/frontiers-fmars-2017-00236-f4.webp",
+    "asset_sha256": "ef1b8d192903022071e1d5e8ad17380f3d32e9120989a09b661155264023d64f",
+    "width": 1535,
+    "height": 807
+  }
+}

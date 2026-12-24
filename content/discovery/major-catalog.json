@@ -1,0 +1,95 @@
+[
+  {
+    "id": "information-security",
+    "name": "信息安全",
+    "project_domain": "security",
+    "aliases": ["信息安全", "网络安全", "网络空间安全", "计算机安全", "计算机安全与隐私"],
+    "intro": "信息安全里，有人研究软件和网络，有人研究隐私，也有人研究人们能不能看懂安全提示。你可以先看看哪类问题让你好奇。",
+    "featured": ["network", "data", "software", "human"],
+    "basis": [
+      {"label":"CCF 网络与系统安全专业委员会 · 专委介绍","url":"https://nss.ccf.org.cn/about/","note":"参考其列出的网络安全、密码技术及应用、硬件安全、软件安全、应用安全及人工智能安全等研究领域。"},
+      {"label":"浙江大学网络空间安全学院 · 科研方向","url":"https://icsr.zju.edu.cn/kyfx/list.htm","note":"参考其数据安全与隐私、软硬件系统安全、人工智能安全、网络与通信安全四个方向及其子项。"}
+    ],
+    "basis_note": "这 12 类是产品为新手整理的浏览分组，问题可以跨类。",
+    "directions": [
+      {"id":"crypto","name":"密码学与应用密码","description":"研究怎样用数学方法保护消息，或确认文件和消息是谁发出的。","questions":[
+        {"id":"signature-origin","title":"数字签名怎样帮用户确认文件来源？","query":"digital signatures file authenticity provenance verification","starter":"画出发布者、签名文件、公钥和核验者的关系，分别记下每一步能确认什么。","concepts":[["数字签名","digital signatur","code signing"],["来源或完整性核验","authenticity","provenance","integrity","verification"]]},
+        {"id":"embedded-encryption-cost","title":"低功耗设备用不同加密方案，时间和能耗差多少？","query":"lightweight cryptography embedded devices encryption energy performance comparison","starter":"用论文已报告的数据做表，统一记录设备、消息长度、时间和能耗。","concepts":[["轻量密码","lightweight cryptograph","lightweight encryption"],["嵌入式设备","embedded","microcontroller","constrained"],["耗时或能耗","energy","performance","cycle"]]}
+      ]},
+      {"id":"identity","name":"身份认证与访问控制","description":"研究系统怎样确认来访者是谁，以及确认后允许这个人做什么。","questions":[
+        {"id":"passkey-auth","title":"通行密钥和传统密码怎样证明用户身份？","query":"passkeys webauthn password authentication usability comparison","starter":"对照公开文档画出两种登录流程，标记用户和网站分别保存什么。","concepts":[["通行密钥","passkey","webauthn","fido2"],["身份认证","authentication","password"]]},
+        {"id":"collab-permissions","title":"共享文档里的访客和协作者能做的事差在哪里？","query":"collaborative document sharing access control permissions roles","starter":"用自己的测试文档列出查看、评论、编辑三类权限，记录角色差异。","concepts":[["协作文档","document","collaborat"],["访问角色与权限","access control","permission","role"]]}
+      ]},
+      {"id":"network","name":"网络安全与异常检测","description":"研究怎样区分正常和异常的网络活动，以及系统会不会把正常活动误判为异常。","questions":[
+        {"id":"network-false-positives","title":"网络异常检测论文怎样衡量误报？","query":"network intrusion anomaly detection false positive rate evaluation","starter":"挑一篇有混淆矩阵的论文，记下正常活动被误判时计入哪个数字。","concepts":[["网络异常检测","network anomaly","intrusion detection"],["误报","false positive","false alarm"]]},
+        {"id":"network-metrics","title":"两篇异常检测论文的准确率可以直接比较吗？","query":"network intrusion detection dataset evaluation metrics benchmark comparison","starter":"对照两篇论文记录数据来源、样本划分与指标定义，圈出不同项。","concepts":[["网络入侵检测评估","intrusion detection","network anomaly"],["数据集或评价指标","dataset","benchmark","metric"]]}
+      ]},
+      {"id":"software","name":"软件与系统安全","description":"研究应用和系统怎样使用权限，以及开发者怎样让用户核验软件来源。","questions":[
+        {"id":"android-permission-evolution","topic":"Android 权限变化","title":"同一个开源应用更新前后，申请的权限有什么变化？","query":"Android app permission requests evolution releases longitudinal","starter":"挑一个有公开版本历史的应用，比较两个版本公开的权限清单，记下哪些权限新增或移除。","concepts":[["Android 应用","android"],["权限请求","permission"],["应用版本或更新","evolu","evolve","longitudinal","release","update","version"]]},
+        {"id":"package-provenance","title":"开源项目怎样让用户核验软件包来源？","query":"open source software supply chain package signing build provenance verification","starter":"挑一个公开发行页，记录它是否提供签名、校验值或构建来源说明。","concepts":[["软件包与供应链","software supply chain","software package","package ecosystem"],["来源核验","provenance","signing","attestation","verification"]]}
+      ]},
+      {"id":"data","name":"数据安全与隐私保护","description":"研究个人数据怎样被收集、使用和共享，以及保护隐私后哪些分析仍然可做。","questions":[
+        {"id":"regional-load-forecast","topic":"跨地区协作负荷预测","title":"多个地区能否保留本地用电明细，一起预测用电量？","explanation":"论文把问题缩小到跨地区预测用电量，榜题关注更广的能源数据协作与隐私保护。可以先读论文里的协作流程图。","query":"federated learning load forecasting","starter":"先看学校介绍中的图 2、图 3，记下各地区保留什么、交换什么。","concepts":[["电力负荷","load","electricity demand","power demand","energy consumption"],["预测","forecast","predict"],["多方协作","federated","collaborative","multi-party"]]},
+        {"id":"app-policy-purpose","title":"App 的隐私政策有没有讲清数据用途？","query":"mobile app privacy policy data practices disclosure analysis","starter":"选两段公开的 App 隐私政策，分别标出收集什么、用于什么、是否共享。","concepts":[["移动应用","android","mobile app","mhealth","app privacy","apps"],["隐私政策文本","privacy polic","privacy disclosure"],["数据用途、共享或其他实践的披露","data practice","privacy practice","data use","data-usage","purpose","data sharing","sharing","use of personal data"]]},
+        {"id":"privacy-statistics","title":"保护个人隐私会怎样影响统计结果？","query":"differential privacy statistical release privacy utility tradeoff aggregate","starter":"用一份自造小表比较原始汇总与加入不同幅度噪声后的汇总。","concepts":[["隐私保护强度","differential privacy"],["统计结果的可用性","utility","aggregate","statistic"]]}
+      ]},
+      {"id":"cloud","name":"云安全与平台安全","description":"研究云平台上的资源谁能访问，以及怎样用配置和记录管好权限。","questions":[
+        {"id":"cloud-sharing-visibility","title":"云存储的共享设置能让用户看懂文件对谁可见吗？","query":"cloud file sharing access permissions usability visibility","starter":"用自己的测试文件对照私密、指定人和链接共享三种状态的界面文字。","concepts":[["云存储或文件共享","cloud storage","cloud file","file sharing"],["共享可见性","permission","access","usability","visibility"]]},
+        {"id":"cloud-audit-permissions","title":"云服务日志能帮助管理员解释哪些权限问题？","query":"cloud audit logs identity access management permission accountability","starter":"用公开示例日志标记操作者、资源、事件时间和访问结果。","concepts":[["云平台","cloud","aws","azure"],["审计日志","audit log","audit trail"],["权限或身份管理","permission","identity","access"]]}
+      ]},
+      {"id":"ai","name":"人工智能安全与可信","description":"研究怎样核查 AI 的回答和判断，以及怎样表达它可能出错的地方。","questions":[
+        {"id":"ai-citation-verification","title":"AI 答案里的参考文献有多少能回到原文？","query":"large language models citation verification reference fabrication bibliographic accuracy","starter":"用几条公开样例核对引用题名、作者和链接，并记录核对依据。","concepts":[["语言模型","language model","chatgpt","generative ai"],["参考文献核验","citation","bibliographic","reference fabrication"]]},
+        {"id":"ai-uncertainty","title":"模型表示不确定时，实际正确率会怎样变化？","query":"language models expressed uncertainty confidence calibration accuracy","starter":"从论文中抄下不同置信区间的正确率，先看它们的变化方向。","concepts":[["语言模型","language model","chatgpt"],["不确定性校准","calibrat","uncertainty","confidence"]]}
+      ]},
+      {"id":"connected","name":"物联网、移动与车联网安全","description":"研究手机和联网设备怎样说明数据权限，并在使用期间持续获得安全维护。","questions":[
+        {"id":"camera-control","title":"智能摄像头的权限提示能让人判断谁能看录像吗？","query":"smart home camera privacy access control user permissions","starter":"对照两份公开产品说明，把能观看录像的角色写成对比表。","concepts":[["联网摄像头","camera","doorbell","video surveill"],["访问控制或隐私","privacy","access control","permission"]]},
+        {"id":"device-update-policy","title":"智能设备公开承诺提供多久的安全更新？","query":"consumer internet of things security update support policy lifecycle","starter":"选三款设备查公开支持说明，分别记录承诺期限、起算日期与原始链接。","concepts":[["联网消费设备","internet of things","iot","consumer device"],["更新支持期限","security update","software update","support period","lifecycle"]]}
+      ]},
+      {"id":"hardware","name":"硬件与嵌入式安全","description":"研究设备启动和运行时怎样确认程序可信，以及保护机制在硬件上的代价。","questions":[
+        {"id":"verified-boot","title":"设备启动时怎样验证固件来自可信的发布者？","query":"secure boot firmware signature verification embedded trust","starter":"从公开产品文档画一张启动核验流程图，标出哪些步骤用了签名。","concepts":[["启动核验","secure boot","verified boot"],["固件或信任链","firmware","trust chain","signature"]]},
+        {"id":"hardware-cost","title":"论文怎样衡量安全芯片带来的时间和能耗开销？","query":"hardware security module embedded performance energy overhead evaluation","starter":"用论文报告的同设备对照表记录延时、能耗和安全机制配置。","concepts":[["硬件安全机制","hardware security","secure element","trusted platform module"],["耗时、能耗或开销","latency","energy","overhead","performance"]]}
+      ]},
+      {"id":"human","name":"人因安全与反欺诈","description":"研究人们怎样识别风险、理解安全提示，以及这些提示能不能帮助他们做决定。","questions":[
+        {"id":"phishing-warning","title":"什么样的钓鱼风险提示更容易看懂？","query":"phishing warning interface usability comprehension","starter":"比较两种论文中展示的风险提示，记下每种提示说明了什么、建议下一步做什么。","concepts":[["钓鱼风险","phish"],["风险提示的可用性","warning","usability","comprehension","user interface"]]},
+        {"id":"phishing-detection","title":"哪些网址特征能帮助识别钓鱼网站？","query":"phishing website detection","starter":"从一篇综述选两种网址特征，用自编的无害示例说明它们各自能识别什么。","concepts":[["钓鱼网站","phish"],["网页或网址检测","website","url","detect"]]},
+        {"id":"password-feedback","title":"密码强度提示能告诉用户下一步该怎么改吗？","query":"password strength meter usability feedback effectiveness","starter":"用虚构密码比较两种公开提示，记下它们有没有解释弱在哪里以及怎样改善。","concepts":[["密码强度","password"],["界面提示或可用性","meter","feedback","usability"]]}
+      ]},
+      {"id":"media","name":"内容安全与数字媒体取证","description":"研究怎样核查数字内容的来历、变化和可信程度。","questions":[
+        {"id":"image-text-content-risk","topic":"图文内容安全","title":"图片和文字单独看都正常，放在一起怎样识别内容风险？","explanation":"从图文表情包中的仇恨表达入手，观察图片和文字放在一起时，含义怎样改变。","query":"multimodal memes hate speech","starter":"先在论文中找一个替换文字或图片的例子，比较单独看和合起来看时的判断。","concepts":[["图文结合","multimodal","multi-modal","image-text","visual and textual"],["仇恨表达","hateful","hate speech","offensive","harmful"],["图文表情包","meme"]]},
+        {"id":"compressed-image-provenance","title":"压缩图片后，来源识别方法的准确率会怎样变化？","query":"image provenance source identification JPEG compression accuracy evaluation","starter":"对照论文报告的压缩档位和识别指标，画一张对比表。","concepts":[["图片来源识别","image provenance","source identification","camera identification"],["压缩","jpeg","compression"]]},
+        {"id":"authenticity-labels","title":"内容真伪提示怎样表达不确定性？","query":"misinformation warning labels uncertainty credibility user perception","starter":"选几条公开示例，把已验证、存疑和证据不足三种表达分别记下。","concepts":[["内容可信度","misinformation","authenticity","credibility"],["提示或不确定性","label","warning","uncertainty"]]}
+      ]},
+      {"id":"operations","name":"安全运营、数字取证与治理","description":"研究怎样整理告警、核对事件证据，并把发现转换成可追踪的风险管理行动。","questions":[
+        {"id":"alert-grouping","title":"告警怎样分组能减少重复处理？","query":"security operations alert grouping correlation analyst workload","starter":"用一张自造告警表按事件类型和时间窗口归组，记录重复项的变化。","concepts":[["安全告警","security alert","intrusion alert","security operations"],["归组或工作量","group","correlat","workload","triage"]]},
+        {"id":"incident-timeline","title":"用公开事件报告重建时间线时，哪些结论有证据？","query":"digital forensics incident timeline reconstruction evidence attribution reports","starter":"从一篇公开复盘摘出几个时间点，给每个时间点标注出处和待核实项。","concepts":[["数字取证或事件响应","digital forensic","incident response"],["时间线与证据","timeline","evidence","reconstruction"]]}
+      ]}
+    ]
+  },
+  {
+    "id": "environmental-science",
+    "name": "环境科学",
+    "project_domain": "engineering",
+    "aliases": ["环境科学", "环境科学与工程", "环境工程"],
+    "intro": "环境科学可以从水、空气和城市环境入手。先选一个你愿意观察的现象。",
+    "featured": ["water", "air", "urban"],
+    "basis": [
+      {"label":"南方科技大学环境科学与工程学院 · 学院介绍","url":"https://ese.sustech.edu.cn/about/","note":"参考环境水科学、水安全、大气影响与生态作用等方向。"},
+      {"label":"清华大学深圳国际研究生院 · 环境生态研究方向","url":"https://www.sigs.tsinghua.edu.cn/en/7532/list.htm","note":"参考其城市环境与复合生态研究方向。"}
+    ],
+    "basis_note": "这三个方向是面向初学者的浏览分组。",
+    "directions": [
+      {"id":"water","name":"水环境","description":"研究河流、湖泊和近海的水质变化，以及怎样观察和解释这些变化。","questions":[
+        {"id":"ocean-chlorophyll","topic":"海洋遥感叶绿素预测","title":"卫星观测能帮我们预测海洋叶绿素变化吗？","query":"coastal ocean satellite chlorophyll forecasting","starter":"先选一片海域，画出一篇论文中卫星观测、预报目标和评价指标的关系。","concepts":[["海洋环境","ocean","marine","coastal","sea"],["叶绿素","chlorophyll"],["预测","forecast","predict"]]},
+        {"id":"river-water-quality","title":"降雨前后，河流水质的变化怎样比较？","query":"stream water quality storm rainfall before after nutrient monitoring","starter":"对照已有研究记录采样时点、指标和流量，先检查采样条件是否可比。","concepts":[["河流水质","stream","river","water quality"],["降雨或径流过程","storm","rainfall","runoff"]]}
+      ]},
+      {"id":"air","name":"大气环境","description":"研究空气污染从哪里来，以及天气和城市活动怎样影响它。","questions":[
+        {"id":"air-pm-weather","title":"风速和湿度怎样影响城市 PM2.5 浓度？","query":"urban PM2.5 wind speed humidity meteorological factors","starter":"借着一张论文图表，记录测量点、时间粒度以及风速和湿度的处理方式。","concepts":[["细颗粒物","pm2.5","particulate matter"],["气象条件","wind","humidity","meteorolog"]]},
+        {"id":"urban-ozone-cycle","title":"城市臭氧为什么在一天内出现不同峰值？","query":"urban ozone diurnal variation peak concentration meteorology","starter":"挑两张日变化图，比较峰值时刻和测量条件。","concepts":[["臭氧","ozone"],["日变化","diurnal","daily","peak"]]}
+      ]},
+      {"id":"urban","name":"城市生态","description":"研究建筑、道路、植被和水面怎样一起影响城市环境。","questions":[
+        {"id":"heat-green-space","title":"城市绿地是否总比周围街区凉快？","query":"urban heat island green space surface temperature cooling","starter":"在一张已发表的温度图上找一处绿地和邻近街区，记录测量时间和温度指标。","concepts":[["城市热岛","urban heat","surface temperature"],["绿地","green space","vegetation","urban park"]]},
+        {"id":"urban-bird-habitat","title":"公园大小和绿地连通性会怎样影响城市鸟类？","query":"urban parks patch size habitat connectivity bird diversity","starter":"挑两篇研究比较公园面积、连通性和鸟类多样性的定义。","concepts":[["城市公园或绿地","urban park","urban green","urban landscape"],["鸟类","bird","avian"],["面积或连通性","size","connectiv","patch area"]]}
+      ]}
+    ]
+  }
+]

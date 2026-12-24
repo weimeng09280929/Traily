@@ -1,24 +1,25 @@
 """design 阶段 Agent / Human 节点实现。
 
 节点拓扑（借鉴 AI-Researcher 原子概念分解）：
-    AtomDecomposeAgent（AI-Researcher：原子概念分解，建立公式↔代码映射）
-    → MethodFormalizeAgent（将方法形式化为公式与伪代码）
+    AtomDecomposeAgent（分解适合本研究方法的组成）
+    → MethodFormalizeAgent（整理方法与论证/验证设计）
     → StageCheckpoint
     → MethodReviewHuman（用户确认方法）
     → ClaimEvidenceLinkAgent（抽取 Claim 并关联证据）
     → MethodArtifactAgent（生成方法文档 Artifact）
 
 核心思想（AI-Researcher）：把方法拆为最小可独立验证的原子概念，
-每个概念建立「数学公式 ↔ 代码实现」双向映射，确保论文中的公式与
-实验代码一一对应，避免「论文写一套、代码做一套」。
+仅在确有计算实现时建立「数学公式 ↔ 代码实现」映射。
+理论和实验设计不要求代码；旧字段和内部计算演示保留兼容。
 
 执行模式：
 - dry_run=True  ：用占位数据返回，不调用 LLM（默认，验证架构用）
-- dry_run=False ：真实调用 MiniMax M3，真实入库 Claim/Artifact
+- dry_run=False ：调用当前配置的 LLM，保存方法材料（不执行实验）
 """
 from __future__ import annotations
 
 import logging
+from core.document_math import MATH_DOCUMENT_GUIDE
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -26,7 +27,7 @@ from pydantic import BaseModel, Field
 from core.artifacts import ArtifactManager
 from core.knowledge import Artifact, ArtifactType, Claim, ClaimStatus, KnowledgeStore, Paper
 from core.llm import LLMRegistry
-from core.orchestration.context import ExecutionContext
+from core.orchestration.context import ContextKey, ExecutionContext
 from core.orchestration.node import (
     AgentNode,
     HumanNode,
@@ -73,9 +74,12 @@ class AtomConceptSchema(BaseModel):
 
     concept_name: str = Field(description="概念名（snake_case）")
     description: str = Field(description="概念描述")
-    formula_latex: str = Field(description="对应数学公式（LaTeX）")
-    code_stub: str = Field(description="对应代码骨架（Python stub）")
+    formula_latex: str = Field(default="", description="适用时提供数学公式；非数学组成留空")
+    code_stub: str = Field(default="", description="仅计算实现需要代码骨架；其他研究类型留空")
     dependencies: list[str] = Field(default_factory=list, description="依赖的其他 concept_name")
+    input_spec: str = Field(default="", description="该概念的输入（数据/特征/参数）")
+    output_spec: str = Field(default="", description="该概念的输出（结果/中间量）")
+    verification: str = Field(default="", description="如何验证该概念实现正确（如单元测试/指标）")
 
 
 class FormulaCodeMapItem(BaseModel):
@@ -117,11 +121,11 @@ class AtomDecomposeAgent(AgentNode):
     """原子概念分解 Agent。
 
     借鉴 AI-Researcher 的核心方法「原子概念分解」：把方法拆为最小可独立
-    验证的原子概念，每个概念建立「数学公式 ↔ 代码实现」双向映射。
+    验证的原子概念。仅计算实现适用时建立公式与代码的映射。
 
     设计要点：
-    - 原子概念应互相正交，每个可独立验证（便于实验阶段逐概念实现与测试）
-    - 每个概念同时给出 formula_latex 与 code_stub，确保论文公式与代码一一对应
+    - 原子概念按计算、理论或实验设计适配，可独立讨论其论证或验证义务
+    - formula_latex 与 code_stub 不适用时留空，不对所有学科要求公式代码对应
     - dependencies 标注概念间依赖，形成 DAG
     - formula_code_map 显式记录映射状态
     """
@@ -164,10 +168,15 @@ class AtomDecomposeAgent(AgentNode):
                     output_schema=AtomDecomposeSchema,
                     system=(
                         f"研究主题：{topic}\n"
+                        f"用户本轮修改要求：{ctx.get(ContextKey[str]('design.review_comments'), '')}\n"
                         "你是科研方法设计助手。借鉴 AI-Researcher 的原子概念分解思想，"
-                        "把方法拆为 3-6 个最小可独立验证的原子概念，每个概念必须同时给出"
-                        "数学公式（LaTeX）与代码实现骨架（Python stub），并标注概念间依赖。"
-                        "确保公式与代码一一对应（status=mapped），避免「论文写一套、代码做一套」。"
+                        "把方法拆为最小可独立讨论的组成，按计算研究、理论研究或实验研究设计适配。"
+                        "计算研究关注任务、基线、公平比较与复现；理论研究关注定义、假设、"
+                        "待论证命题、证明义务与反例；实验设计关注变量、对照、测量、误差与专业审核。"
+                        "类型不明确时标记待确认，不按学科强行推断；不要求所有方法包含表征或核心算子。"
+                        "明确输入输出；数学公式和代码仅在适用时填写，否则留空，不能强行套用算法模板。"
+                        "并标注概念间依赖。"
+                        "只有确有计算实现的组成需要公式与代码对应。其余部分说明论证或比较方法。"
                         "所有原子概念必须紧扣上述研究主题，不得偏离。"
                     ),
                     prompt=(
@@ -177,8 +186,10 @@ class AtomDecomposeAgent(AgentNode):
                     ),
                 )
                 atom_concepts = [ac.model_dump() for ac in result.atom_concepts]
+                if not atom_concepts:
+                    raise ValueError("模型没有返回方法组成")
                 formula_code_map = [m.model_dump() for m in result.formula_code_map]
-                # 兜底：若 LLM 漏给映射表，自动从 atom_concepts 构造
+                # 仅恢复已经提供的公式/代码对；不能给理论/非计算组成补造映射。
                 if not formula_code_map and atom_concepts:
                     formula_code_map = [
                         {
@@ -188,11 +199,13 @@ class AtomDecomposeAgent(AgentNode):
                             "status": "mapped",
                         }
                         for ac in atom_concepts
+                        if ac["formula_latex"].strip() and ac["code_stub"].strip()
                     ]
             except Exception as e:
-                logger.warning("AtomDecompose 真实调用失败，回退占位: %s", e)
-                atom_concepts, formula_code_map = self._placeholder(topic)
+                return NodeResult(status=NodeStatus.FAILED, error=f"方法分解失败：{type(e).__name__}", summary="未生成方法组成，未使用通用占位方案，请修正后重试")
         else:
+            if not dry_run:
+                return NodeResult(status=NodeStatus.FAILED, error="模型未连接或缺少已保存的研究思路", summary="请先保存并确认研究思路，再制定方法")
             atom_concepts, formula_code_map = self._placeholder(topic)
 
         output = AtomDecomposeOutput(
@@ -221,6 +234,9 @@ class AtomDecomposeAgent(AgentNode):
                 "formula_latex": r"\hat{\theta} = \arg\min_{\theta} \mathcal{L}(\theta; \mathcal{D})",
                 "code_stub": "theta = optimize(loss_fn, dataset, init_theta)",
                 "dependencies": [],
+                "input_spec": "观测样本 u ∈ U、标注 y、初始参数 θ₀",
+                "output_spec": "最优参数 θ* 与损失值",
+                "verification": "在小型合成数据上验证损失单调下降",
             },
             {
                 "concept_name": "representation_layer",
@@ -230,6 +246,9 @@ class AtomDecomposeAgent(AgentNode):
                 "formula_latex": r"\mathbf{x} = f_{\theta_e}(u),\quad u \in \mathcal{U}",
                 "code_stub": "x = encoder(input=u)",
                 "dependencies": ["problem_formulation"],
+                "input_spec": "原始输入 u ∈ U",
+                "output_spec": "表征向量 x ∈ R^d",
+                "verification": "检查输出维度与输入样例形状",
             },
             {
                 "concept_name": "core_operator",
@@ -240,6 +259,9 @@ class AtomDecomposeAgent(AgentNode):
                 "formula_latex": r"\mathbf{z} = g_{\theta_c}\!\left(\mathbf{x}_1, \dots, \mathbf{x}_N\right)",
                 "code_stub": "z = core_operator([x_1, ..., x_N])",
                 "dependencies": ["representation_layer"],
+                "input_spec": "一组表征向量 {x_1, ..., x_N}",
+                "output_spec": "聚合输出 z",
+                "verification": "与手工实现的聚合函数结果一致",
             },
             {
                 "concept_name": "objective_loss",
@@ -249,6 +271,9 @@ class AtomDecomposeAgent(AgentNode):
                 "formula_latex": r"\mathcal{L} = \ell_{\text{task}} + \lambda \, \Omega(\theta)",
                 "code_stub": "loss = task_loss(y, pred) + lam * reg(theta)",
                 "dependencies": ["core_operator"],
+                "input_spec": "预测 pred、标签 y、参数 θ、正则系数 λ",
+                "output_spec": "标量损失 L",
+                "verification": "正则系数为 0 时退化为纯任务损失",
             },
         ]
         formula_code_map = [
@@ -304,43 +329,47 @@ class MethodFormalizeAgent(AgentNode):
 
         if not dry_run and registry is not None:
             try:
-                resp = registry.complete(
+                # 空文本重试：LLM 偶发返回空内容，空方法文档会让方法页一片空白
+                resp = None
+                for attempt in range(2):
+                    resp = registry.complete(
                     task_type=self.task_type,
                     system=(
                         "你是科研方法形式化助手。基于已分解的原子概念与公式↔代码映射，"
-                        "整合为完整的方法文档（含数学公式与算法伪代码），"
-                        "结构：动机 → 核心概念定义 → 算法伪代码 → 复杂度分析。"
-                        "保持公式与代码的对应关系，输出 Markdown 格式。"
+                        "整理为供审阅的方法讨论文档，按计算研究、理论研究或实验设计适配。"
+                        "领域不能直接决定方法；方法不明确时标记待确认。"
+                        "公式、伪代码和复杂度仅在实际必要时出现，不强制公式—代码映射。输出 Markdown。" + MATH_DOCUMENT_GUIDE +
+                        "若项目明确为复现或验收，只整理已有算法与可执行协议，不发明新算法或证明新理论；"
+                        "每节只保留执行和审核所需内容，全文控制在1800汉字及必要公式、表格和简短伪代码以内。"
                     ),
                     prompt=(
                         f"原始 idea：{idea_text}\n\n"
                         f"原子概念：\n{input_obj.atom_concepts}\n\n"
-                        f"公式↔代码映射：\n{input_obj.formula_code_map}"
+                        f"公式↔代码映射：\n{input_obj.formula_code_map}\n\n"
                         f"研究主题：{topic}\n"
-                        "你是科研方法形式化助手。基于已分解的原子概念与公式↔代码映射，"
-                        "整合为完整的方法文档（Markdown 格式），必须严格包含以下 5 个章节：\n"
-                        "## 1. 问题定义与符号表\n"
-                        "- 明确定义所有数学符号（如 N, K, θ, α, β 等）\n"
-                        "- 用表格形式列出「符号 | 含义 | 取值范围」\n"
-                        "- 形式化描述问题（输入、输出、约束）\n"
-                        "## 2. 方法概述\n"
-                        "- 一段话概述方法核心思想，紧扣上述研究主题\n"
-                        "## 3. 核心公式设计\n"
-                        "- 逐个给出关键公式（LaTeX，用 $$ ... $$ 包裹），每个公式前有文字说明设计动机\n"
-                        "- 公式之间有逻辑递进关系\n"
-                        "## 4. 算法伪代码\n"
-                        "- 用 Algorithm 风格的伪代码描述完整流程\n"
-                        "## 5. 复杂度分析\n"
-                        "- 时间复杂度与空间复杂度分析\n"
-                        "保持公式与代码的对应关系，每个公式都能在原子概念中找到对应实现。\n"
-                        "所有符号必须在符号表中定义后使用，不得突兀。"
+                        f"用户本轮修改要求：{ctx.get(ContextKey[str]('design.review_comments'), '')}\n"
+                        "按九部分整理：研究目标与问题、相关工作与依据、待验证设想、对象或材料条件、"
+                        "方法路线、比较/验证/论证设计、时间资源可行性、局限与待确认事项、参考来源。\n"
+                        "计算研究说明基线、比较预算、评估和复现；理论研究说明定义、假设、待论证命题、"
+                        "证明义务、反例和边界，不要求训练集、准确率或代码；实验设计只规划变量、对照、"
+                        "测量、重复误差和专业审核，不提供具体危险操作。未知设备、期限、预算与参数标记待确认。\n"
+                        "文献事实、用户条件、系统建议、待核实信息须区分；不给虚构参考文献或已取得结果，"
+                        "不强称新方法或创新成立；使用的数学符号先解释。"
                     ),
                 )
-                method_content = resp.text
+                    if resp is not None and (resp.text or "").strip():
+                        break
+                    logger.warning(
+                        "MethodFormalize 第 %d 次调用返回空文本，重试", attempt + 1
+                    )
+                method_content = (resp.text if resp else "") or ""
+                if not method_content.strip():
+                    raise ValueError("模型返回空方法文档")
             except Exception as e:
-                logger.warning("MethodFormalize 真实调用失败，回退占位: %s", e)
-                method_content = self._placeholder(input_obj, topic)
+                return NodeResult(status=NodeStatus.FAILED, error=f"方法生成失败：{type(e).__name__}", summary="方法生成未完成，未使用占位文档；请检查模型配置后重试")
         else:
+            if not dry_run:
+                return NodeResult(status=NodeStatus.FAILED, error="模型未连接", summary="未生成方法文档，请先配置可用模型")
             method_content = self._placeholder(input_obj, topic)
 
         output = MethodFormalizeOutput(method_content=method_content)
@@ -425,13 +454,23 @@ class MethodFormalizeAgent(AgentNode):
             f"将研究问题拆为若干可独立验证的算子，"
             f"在每个算子上同时给出数学公式与代码实现，"
             f"再以端到端目标函数统一优化，确保论文公式与实验代码一一对应。\n\n"
-            "## 3. 核心公式设计\n\n"
+            "## 3. 与已有方法对比及选择理由\n\n"
+            "| 方法 | 核心思想 | 优势 | 局限 | 与本文方法的关系 |\n"
+            "|---|---|---|---|---|\n"
+            "| Baseline A（经典） | 直接端到端监督学习 | 简单、易复现 | 未显式建模结构信息，泛化受限 | 本文方法在其上增加结构化算子 |\n"
+            "| Baseline B（相关工作） | 引入领域特征工程 | 特征可解释 | 手工特征难以覆盖复杂交互 | 本文方法以可学习算子替代手工特征 |\n"
+            "| 本文方法 | 基于原子概念分解 + 公式↔代码一致 | 可验证、可解释、可复现 | 实现复杂度略高 | 自身 |\n\n"
+            "选择理由：在「" + topic_label + "」场景下，"
+            "已有方法或缺乏结构化建模、或依赖大量手工设计；"
+            "本方法通过原子概念分解把方法拆为可独立验证的算子，"
+            "每个算子同时给出公式与代码，保证论文与实现一致。\n\n"
+            "## 4. 核心公式设计\n\n"
             f"{formula_section}\n\n"
             "### 原子概念与公式↔代码映射\n\n"
             f"{concept_lines}\n\n"
             + "\n".join(map_rows)
             + "\n\n"
-            "## 4. 算法伪代码\n\n"
+            "## 5. 算法伪代码\n\n"
             "```\n"
             "Algorithm: Method for " + topic_label + "\n"
             "Input:  dataset D = {(u_i, y_i)}_{i=1}^N, hyper-params alpha, lambda, K\n"
@@ -448,12 +487,17 @@ class MethodFormalizeAgent(AgentNode):
             "10: end for\n"
             "11: return theta\n"
             "```\n\n"
-            "## 5. 复杂度分析\n\n"
+            "## 6. 复杂度分析\n\n"
             "- 时间复杂度：$O(E \\cdot N \\cdot T_\\text{op})$，"
             "其中 $E$ 为训练轮数，$N$ 为样本数，$T_\\text{op}$ 为单样本核心算子耗时"
             "（与原子概念中 `core_operator` 的实现复杂度一致）。\n"
             "- 空间复杂度：$O(d + N_\\text{batch} \\cdot d_\\text{hidden})$，"
-            "其中 $d$ 为参数规模，$N_\\text{batch}$ 为批量大小，$d_\\text{hidden}$ 为表征维度。\n"
+            "其中 $d$ 为参数规模，$N_\\text{batch}$ 为批量大小，$d_\\text{hidden}$ 为表征维度。\n\n"
+            "## 7. 实验设计建议\n\n"
+            "- **baseline 对照**：在标准数据集上与 Baseline A/B 对比，指标：精度/效率。\n"
+            "- **消融实验**：移除 `core_operator` 或 `representation_layer`，量化各原子概念贡献。\n"
+            "- **参数敏感性**：对 $\\alpha$、$\\lambda$ 扫参（如 $\\alpha \\in \\{10^{-4}, 10^{-3}, 10^{-2}\\}$），"
+            "分析稳定性。\n"
         )
 
 
@@ -470,12 +514,25 @@ class MethodReviewHuman(HumanNode):
     output_schema = MethodReviewOutput
     output_keys: dict = {}
 
+    def continue_after_human(self, response: HumanResponse, ctx: ExecutionContext) -> NodeResult:
+        if response.action == "abort":
+            return super().continue_after_human(response, ctx)
+        text = (response.text or "").strip()
+        if response.action == "continue" and text.lower() in ("approve", "通过", "ok", "y", "yes"):
+            return super().continue_after_human(response, ctx)
+        if text:
+            ctx.set(ContextKey[str]("design.review_comments"), text)
+            result = MethodFormalizeAgent("method_formalize").run(ctx)
+            if result.status != NodeStatus.SUCCESS:
+                return result
+        return self.run(ctx)
+
     def _build_input(self, ctx: ExecutionContext) -> NodeInput:
         return NodeInput()
 
     def _render_prompt(self, ctx: ExecutionContext) -> str:
         method = ctx.get(DESIGN_METHOD_CONTENT, "")
-        preview = method[:500] if method else "(空)"
+        preview = method if method else "(空)"
         return (
             "方法形式化结果如下：\n"
             f"{preview}\n\n"
@@ -540,25 +597,46 @@ class ClaimEvidenceLinkAgent(AgentNode):
                     system=(
                         "你是科研方法分析助手。从形式化方法中抽取 2-4 个可验证的 Claim，"
                         "每个 Claim 用一句话陈述，可被实验或证据验证/反驳。"
-                        "为每个 Claim 关联 Paper 证据（从给定的 paper_ids 列表中选取最相关的），"
-                        "若无可关联的 Paper，evidence_paper_ids 留空。"
+                        "为每个 Claim 关联 Paper 证据（**必须**从给定的 paper_ids 列表中选取，"
+                        "不得自行编造或发明 id），若列表中无相关 Paper，evidence_paper_ids 留空。"
                         "Claim 角色：contribution（核心贡献）/ method（方法特性）/ assumption（假设）/ result（预期结果）。"
                     ),
                     prompt=(
                         f"方法内容：\n{input_obj.method_content}\n\n"
                         f"原子概念：\n{input_obj.atom_concepts}\n\n"
-                        f"可用 paper_ids: {available_paper_ids}"
+                        f"可用 paper_ids（只能从中选取，逐条给出选择依据）:\n{available_paper_ids}"
                     ),
                 )
+
+                # 论文标题缓存（回填证据，避免展示幽灵 id）
+                title_cache: dict[str, str] = {}
+                try:
+                    for p in store.list_papers() or []:
+                        title_cache[p.paper_id] = p.title or ""
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Claim 证据标题回填失败: %s", e)
 
                 claim_ids: list[str] = []
                 for c in result.claims:
                     claim_id = KnowledgeStore.new_id()
-                    # 构造 evidence_refs（非 DRAFT 状态必须有）
-                    evidence_refs = [
-                        {"type": "paper", "id": pid}
-                        for pid in c.evidence_paper_ids
-                    ]
+                    # 校验 LLM 生成的 paper_id 是否真实存在（剔除幻觉 id）
+                    evidence_refs: list[dict] = []
+                    seen_pids: set[str] = set()
+                    for pid in c.evidence_paper_ids:
+                        pid = (pid or "").strip()
+                        if not pid or pid in seen_pids:
+                            continue
+                        # 真实存在性校验
+                        if pid not in title_cache:
+                            logger.warning(
+                                "Claim 证据剔除幽灵 id（store 中不存在）: %s", pid
+                            )
+                            continue
+                        seen_pids.add(pid)
+                        ref: dict = {"type": "paper", "id": pid}
+                        if title_cache.get(pid):
+                            ref["title"] = title_cache[pid]
+                        evidence_refs.append(ref)
                     # 若无证据，则保持 DRAFT 状态（避免违反硬约束）
                     status = ClaimStatus.EVIDENCE_LINKED if evidence_refs else ClaimStatus.DRAFT
                     claim = Claim(
@@ -577,11 +655,12 @@ class ClaimEvidenceLinkAgent(AgentNode):
 
                 # 兜底：若 LLM 未抽取出 Claim，用占位
                 if not claim_ids:
-                    claim_ids = self._placeholder_claims(store, available_paper_ids)
+                    raise ValueError("未抽取到有依据的研究论断")
             except Exception as e:
-                logger.warning("ClaimEvidenceLink 真实调用失败，回退占位: %s", e)
-                claim_ids = self._placeholder_claims(store, available_paper_ids)
+                return NodeResult(status=NodeStatus.FAILED, error=f"论断整理失败：{type(e).__name__}", summary="未整理出有依据的论断，未生成占位结论；请检查方法与文献后重试")
         else:
+            if not dry_run:
+                return NodeResult(status=NodeStatus.FAILED, error="模型或知识库未连接", summary="尚未完成论断与证据关联")
             # 占位：用 new_id 生成合法 ID（不真实入库）
             claim_ids = [KnowledgeStore.new_id() for _ in range(3)]
 
@@ -596,14 +675,31 @@ class ClaimEvidenceLinkAgent(AgentNode):
     def _placeholder_claims(
         store: Optional[KnowledgeStore], paper_ids: list[str]
     ) -> list[str]:
-        """占位 Claim：用 new_id 生成合法 ID；若 store 可用则真实入库。"""
+        """占位 Claim：用 new_id 生成合法 ID；若 store 可用则真实入库。
+
+        占位证据同样校验真实存在性：只在 store 中确认存在的论文才作为
+        证据引用，避免幽灵引用。
+        """
         claim_ids = []
+        # 校验候选 paper 是否真实存在（取第一个真实存在的）
+        valid_paper: Optional[dict] = None
+        if store is not None:
+            try:
+                title_by_id = {p.paper_id: p.title for p in store.list_papers() or []}
+                for pid in paper_ids:
+                    if pid in title_by_id:
+                        valid_paper = {"id": pid, "title": title_by_id[pid]}
+                        break
+            except Exception as e:  # noqa: BLE001
+                logger.warning("占位 Claim 证据校验失败: %s", e)
         for i in range(3):
             claim_id = KnowledgeStore.new_id()
-            # 用第一个 paper 作为证据（若有）
-            evidence_refs = (
-                [{"type": "paper", "id": paper_ids[0]}] if paper_ids else []
-            )
+            evidence_refs = []
+            if valid_paper:
+                ref: dict = {"type": "paper", "id": valid_paper["id"]}
+                if valid_paper.get("title"):
+                    ref["title"] = valid_paper["title"]
+                evidence_refs.append(ref)
             status = ClaimStatus.EVIDENCE_LINKED if evidence_refs else ClaimStatus.DRAFT
             claim = Claim(
                 claim_id=claim_id,

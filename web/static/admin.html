@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Traily 研迹</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/static/assets/research-midnight-32.png?v=2">
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/static/assets/research-midnight.svg?v=2">
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/assets/research-midnight-180.png?v=2">
+    <link rel="stylesheet" href="/static/workspace.css">
+    <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="/workspace">
+            <img class="brand-symbol" src="/static/assets/research-midnight.svg" alt="" width="41" height="41">
+            <span>Traily 研迹</span>
+        </a>
+        <div class="project-tools">
+            <a href="/workspace" class="quiet-link">← 返回工作台</a>
+            <span class="admin-who" id="admin-who"></span>
+        </div>
+    </header>
+
+    <div class="admin-layout">
+        <aside class="admin-nav">
+            <div class="eyebrow">管理</div>
+            <nav aria-label="管理后台导航">
+                <button class="nav-button active" data-panel="users" type="button">
+                    <span class="nav-number">01</span> 用户与额度
+                </button>
+                <button class="nav-button" data-panel="ledger" type="button">
+                    <span class="nav-number">02</span> 全站流水
+                </button>
+                <button class="nav-button" data-panel="audit" type="button">
+                    <span class="nav-number">03</span> 操作审计
+                </button>
+            </nav>
+            <div class="nav-note">
+                管理员调用模型不扣科研点，直接用站点 key 的额度。
+            </div>
+        </aside>
+
+        <main>
+            <!-- ===== 概览 ===== -->
+            <section class="admin-stats" id="admin-stats" aria-label="全站概览">
+                <div class="stat"><span class="stat-label">注册用户</span><span class="stat-value" id="stat-users">–</span></div>
+                <div class="stat"><span class="stat-label">科研点总额</span><span class="stat-value" id="stat-balance">–</span></div>
+                <div class="stat"><span class="stat-label">累计消耗</span><span class="stat-value" id="stat-spent">–</span></div>
+                <div class="stat"><span class="stat-label">项目总数</span><span class="stat-value" id="stat-projects">–</span></div>
+            </section>
+
+            <!-- ===== 用户与额度 ===== -->
+            <section class="panel" id="panel-users">
+                <div class="panel-head">
+                    <h1>用户与额度</h1>
+                    <p class="page-intro">按邮箱找到账号，发放或扣回科研点。每次调整都要填原因，会写进操作审计。</p>
+                </div>
+
+                <div class="toolbar">
+                    <label class="sr-only" for="user-search">搜索邮箱</label>
+                    <input id="user-search" type="search" placeholder="搜索邮箱，例如 qq.com 或 someone@">
+                    <button id="user-refresh" type="button">刷新</button>
+                </div>
+
+                <div class="table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>邮箱</th>
+                                <th class="num">科研点</th>
+                                <th class="num">已用</th>
+                                <th class="num">项目</th>
+                                <th>状态</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="user-rows"></tbody>
+                    </table>
+                    <p class="empty" id="user-empty" hidden>没有匹配的账号。</p>
+                </div>
+            </section>
+
+            <!-- ===== 全站流水 ===== -->
+            <section class="panel" id="panel-ledger" hidden>
+                <div class="panel-head">
+                    <h1>全站流水</h1>
+                    <p class="page-intro">最近 100 条科研点变动，含人工发放与模型调用消耗。</p>
+                </div>
+                <div class="table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr><th>时间</th><th>邮箱</th><th class="num">变动</th><th>原因</th><th>模型</th></tr>
+                        </thead>
+                        <tbody id="ledger-rows"></tbody>
+                    </table>
+                    <p class="empty" id="ledger-empty" hidden>还没有任何流水。</p>
+                </div>
+            </section>
+
+            <!-- ===== 操作审计 ===== -->
+            <section class="panel" id="panel-audit" hidden>
+                <div class="panel-head">
+                    <h1>操作审计</h1>
+                    <p class="page-intro">管理员做过的每一次改动。只追加、不修改，用于事后追溯。</p>
+                </div>
+                <div class="table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>说明</th><th class="num">变化</th></tr>
+                        </thead>
+                        <tbody id="audit-rows"></tbody>
+                    </table>
+                    <p class="empty" id="audit-empty" hidden>还没有管理员操作记录。</p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- ===== 发放科研点 ===== -->
+    <dialog id="grant-dialog">
+        <form id="grant-form" method="dialog">
+            <h2>调整科研点</h2>
+            <p class="dialog-target" id="grant-target"></p>
+            <label>数量
+                <input id="grant-amount" type="number" step="1" required placeholder="正数发放，负数扣回">
+            </label>
+            <div class="quick-amounts" id="quick-amounts">
+                <button type="button" data-amount="500">+500</button>
+                <button type="button" data-amount="1000">+1000</button>
+                <button type="button" data-amount="2000">+2000</button>
+                <button type="button" data-amount="-100">−100</button>
+            </div>
+            <label>原因（必填，会进审计日志）
+                <input id="grant-reason" type="text" maxlength="200" required placeholder="例如：内测补偿 / 申请额度">
+            </label>
+            <p class="dialog-hint" id="grant-hint"></p>
+            <div class="dialog-actions">
+                <button type="button" id="grant-cancel">取消</button>
+                <button type="submit" class="primary">确认调整</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- ===== 用户详情 ===== -->
+    <dialog id="detail-dialog">
+        <div class="detail-head">
+            <div>
+                <h2 id="detail-email">–</h2>
+                <p class="dialog-target" id="detail-meta"></p>
+            </div>
+            <button type="button" id="detail-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="detail-body">
+            <h3>最近流水</h3>
+            <div id="detail-ledger" class="mini-list"></div>
+            <h3>拥有项目</h3>
+            <div id="detail-projects" class="mini-list"></div>
+            <h3>危险操作</h3>
+            <div class="danger-zone">
+                <button type="button" id="detail-toggle-disable">禁用账号</button>
+                <button type="button" id="detail-reset-password">重置密码</button>
+                <button type="button" id="detail-toggle-admin">授予管理员</button>
+            </div>
+            <p class="dialog-hint" id="detail-hint"></p>
+        </div>
+    </dialog>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <script src="/static/admin.js" defer></script>
+</body>
+</html>

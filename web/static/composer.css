@@ -1,0 +1,449 @@
+/* 对话输入区（.ch-compose）重构 + 手机端适配
+ *
+ * 目标是把原来「一个大边框盒子 + 文本框 + 底部长条」的松散结构，
+ * 收紧成 WorkBuddy 那样的一体化圆角输入条：
+ *
+ *   ┌──────────────────────────────┐
+ *   │  文字输入……                    │
+ *   │  [● 模型▾] ＋资料  讨论设置   ↑ │
+ *   └──────────────────────────────┘
+ *
+ * 只做视觉与尺寸，DOM 结构里的 data-ref 钩子一个没动，
+ * 所以「发送」「讨论设置」「＋资料」等既有逻辑不受影响。
+ */
+
+/* ---- 一体容器 ---- */
+
+.ch-composer {
+    border: 1px solid var(--color-border-strong);
+    border-radius: 14px;
+    background: var(--color-surface);
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.ch-composer:focus-within {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 13%, transparent);
+}
+
+/* 外层 .ch-compose 原本自带边框+投影，现在边框交给 .ch-composer，
+ * 这里只留外边距，避免出现「框套框」的双层边框。 */
+.ch-compose {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+    border-radius: 0;
+}
+
+/* ---- 输入框 ---- */
+
+.ch-compose textarea {
+    display: block;
+    width: 100%;
+    /* 覆盖 ui-experience.css 里写死的 height:46px——
+       那个固定高度正是手机上「输入框很僵硬」的根源：写第二行就被裁。
+       改成 auto + 由 JS 撑高（conversation-home.js 的 fitInput）。 */
+    height: auto;
+    min-height: 46px;
+    max-height: 170px;
+    resize: none;
+    padding: 12px 14px 4px;
+    border: 0;
+    border-radius: 14px 14px 0 0;
+    background: transparent;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--color-text);
+}
+
+.ch-compose textarea:focus {
+    outline: none;
+}
+
+/* ---- 底部工具条 ---- */
+
+.ch-compose-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px 8px 10px;
+    border-top: 0;
+}
+
+.ch-compose-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+}
+
+/* ---- 模型切换器 ---- */
+
+.ch-model {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+.ch-model-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 190px;
+    padding: 5px 9px;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-surface-alt);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: border-color .12s ease, background .12s ease;
+}
+
+.ch-model-btn:hover {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface);
+}
+
+.ch-model-btn:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+/* 档位小圆点：一眼区分快/慢/贵，比塞一长串单价省地方 */
+.ch-model-dot {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--color-primary);
+}
+
+.ch-model[data-tier="flagship"] .ch-model-dot { background: #b45309; }
+.ch-model[data-tier="balanced"] .ch-model-dot { background: var(--color-primary); }
+.ch-model[data-tier="fast"] .ch-model-dot { background: #0f766e; }
+
+.ch-model-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.ch-model-caret {
+    width: 9px;
+    height: 6px;
+    flex: 0 0 auto;
+    opacity: .55;
+}
+
+/* 菜单向上展开：输入条贴着屏幕底部，向下开会顶到视口外 */
+.ch-model-menu {
+    position: absolute;
+    z-index: 45;
+    left: 0;
+    bottom: calc(100% + 8px);
+    min-width: 250px;
+    max-width: min(330px, calc(100vw - 40px));
+    max-height: 330px;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    background: var(--color-surface);
+    box-shadow: 0 12px 32px #122a4026;
+}
+
+.ch-model-menu[hidden] {
+    display: none !important;
+}
+
+.ch-model-group-title {
+    padding: 7px 8px 4px;
+    font-size: 10px;
+    letter-spacing: .05em;
+    color: var(--color-text-muted);
+    text-transform: uppercase;
+}
+
+.ch-model-row {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ch-model-row:hover {
+    background: var(--color-surface-alt);
+}
+
+.ch-model-row[aria-selected="true"] {
+    background: var(--color-accent-soft);
+}
+
+.ch-model-row:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+}
+
+.ch-model-row-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-primary);
+}
+
+.ch-model-row-dot[data-tier="flagship"] { background: #b45309; }
+.ch-model-row-dot[data-tier="balanced"] { background: var(--color-primary); }
+.ch-model-row-dot[data-tier="fast"] { background: #0f766e; }
+
+.ch-model-row-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ch-model-row-tag {
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--color-border);
+    color: var(--color-text-muted);
+    font-size: 9.5px;
+}
+
+.ch-model-row-price {
+    flex: 0 0 auto;
+    font-size: 10.5px;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ===== 「自动」置顶项 =====
+ * 和下面具体模型的区别要做足，否则用户会以为系统里真有个叫「自动」的模型。
+ * 做法是：竖线强调 + 两行文字（名字 + 一句说明），而具体模型是单行。 */
+.ch-model-row.ch-model-row-auto {
+    align-items: flex-start;
+    gap: 9px;
+    padding: 8px 10px 8px 12px;
+    position: relative;
+}
+
+.ch-model-row.ch-model-row-auto::before {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 9px;
+    bottom: 9px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--color-accent);
+}
+
+/* 自动项的小圆点用强调色，和其它档位的实心色区分开 */
+.ch-model-row-dot[data-tier="auto"] { background: var(--color-accent); }
+
+.ch-model-row-auto-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.ch-model-row-auto-note {
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: var(--color-text-muted);
+    /* 说明是完整句子，要允许换行 */
+    white-space: normal;
+}
+
+/* 自动项和下方模型分组之间的分隔线 */
+.ch-model-divider {
+    height: 1px;
+    margin: 4px 8px;
+    background: var(--color-border);
+}
+
+.ch-model-empty {
+    margin: 0;
+    padding: 10px 9px;
+    font-size: 12px;
+    color: var(--color-text-muted);
+    line-height: 1.7;
+}
+
+/* ---- 圆形发送按钮 ---- */
+
+.ch-send {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    flex: 0 0 auto;
+    padding: 0;
+    margin-left: auto;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-primary);
+    color: #fff;
+    cursor: pointer;
+    transition: background .12s ease, opacity .12s ease;
+}
+
+.ch-send:hover:not(:disabled) {
+    background: var(--color-primary-light);
+}
+
+.ch-send:disabled {
+    opacity: .38;
+    cursor: not-allowed;
+}
+
+.ch-send:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+}
+
+.ch-send-icon {
+    width: 13px;
+    height: 13px;
+}
+
+/* 忙碌时图标换成转圈：往 textContent 写「提交中…」会把圆钮撑变形 */
+.ch-send[data-state="busy"] .ch-send-icon,
+.ch-send[data-state="remote"] .ch-send-icon {
+    display: none;
+}
+
+.ch-send[data-state="busy"]::after,
+.ch-send[data-state="remote"]::after {
+    content: "";
+    width: 13px;
+    height: 13px;
+    border: 2px solid #ffffff59;
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: ch-send-spin .7s linear infinite;
+}
+
+@keyframes ch-send-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ch-send[data-state="busy"]::after,
+    .ch-send[data-state="remote"]::after {
+        animation-duration: 2s;
+    }
+}
+
+/* ---- 手机端 ---- */
+
+@media (max-width: 900px) {
+    .ch-composer {
+        border-radius: 12px;
+    }
+
+    /* 16px 是硬要求：iOS Safari 对 <16px 的输入框会自动放大页面，
+     * 一放大整个对话就歪了，这是"手机端僵硬"最典型的来源之一。 */
+    .ch-compose textarea {
+        font-size: 16px;
+        line-height: 1.6;
+        min-height: 44px;
+        max-height: 132px;
+        padding: 10px 12px 2px;
+    }
+
+    .ch-compose-footer {
+        padding: 2px 6px 6px 8px;
+        gap: 6px;
+        /* 手机上工具栏和发送键必须同一行：换行会让发送键跑到下面孤零零一行 */
+        flex-wrap: nowrap;
+    }
+
+    .ch-compose-tools {
+        gap: 8px;
+        /* 允许收缩，否则「讨论设置」这类较长文字会把发送键挤出去 */
+        min-width: 0;
+        flex-wrap: nowrap;
+        overflow: hidden;
+    }
+
+    .ch-compose .ch-text-button {
+        font-size: 11.5px;
+        white-space: nowrap;
+        flex: 0 0 auto;
+    }
+
+    .ch-settings > summary {
+        white-space: nowrap;
+    }
+
+    /* 手机上不显示归属说明：空间全给输入和按钮，归属在标题区也能看到 */
+    .ch-compose-scope {
+        display: none;
+    }
+
+    .ch-send {
+        width: 34px;
+        height: 34px;
+    }
+
+    .ch-model-btn {
+        max-width: 132px;
+        padding: 5px 8px;
+        font-size: 11px;
+    }
+
+    .ch-model-menu {
+        min-width: 0;
+        width: min(300px, calc(100vw - 28px));
+        max-height: 46dvh;
+    }
+
+    .ch-model-row {
+        padding: 9px 9px;
+        font-size: 13px;
+    }
+
+    /* 讨论设置是绝对定位面板，手机上要限制宽度避免溢出 */
+    .ch-settings-grid,
+    .ch-plan-tools[open] {
+        max-width: calc(100vw - 24px);
+    }
+}
+
+/* 超窄屏（<380px）进一步压缩，保证工具栏和发送键不打架 */
+@media (max-width: 380px) {
+    .ch-compose-tools {
+        gap: 6px;
+    }
+
+    .ch-compose .ch-text-button {
+        font-size: 11px;
+    }
+
+    .ch-model-btn {
+        max-width: 104px;
+    }
+
+    .ch-model-label {
+        max-width: 62px;
+    }
+}

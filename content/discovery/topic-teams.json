@@ -1,0 +1,102 @@
+[
+  {
+    "id": "usable-privacy-policy-project",
+    "name": "Usable Privacy Policy Project",
+    "kind": "研究项目团队",
+    "question_ids": ["app-policy-purpose"],
+    "work_keys": ["doi:10.2478/popets-2019-0037"],
+    "source_url": "https://www.usableprivacy.org/data/",
+    "source_location": "APP-350 Corpus (PETS 2019) 小节",
+    "publication": "MAPS: Scaling Privacy Compliance Analysis to a Million Apps",
+    "publication_url": "https://doi.org/10.2478/popets-2019-0037",
+    "reason": "该项目页介绍了人工标注的 Android 应用隐私政策语料，并明确列出 MAPS 论文。语料标注的是政策中的隐私实践，可以参考其方式区分收集、使用和共享。",
+    "verified_at": "2026-12-10"
+  },
+  {
+    "id": "facebook-ai-hateful-memes",
+    "name": "Facebook AI · Hateful Memes",
+    "kind": "项目方发布的数据集说明",
+    "question_ids": [],
+    "topics": ["图文内容安全"],
+    "work_keys": ["url:https://proceedings.neurips.cc/paper_files/paper/2020/hash/1b84c4cee2b8b3d823b30e2d604b1878-Abstract.html"],
+    "source_url": "https://ai.meta.com/blog/hateful-memes-challenge-and-data-set/",
+    "source_location": "2020 年 5 月 12 日发布，Building a dataset for hateful multimodal content 小节及配图",
+    "publication": "The Hateful Memes Challenge: Detecting Hate Speech in Multimodal Memes",
+    "publication_url": "https://proceedings.neurips.cc/paper_files/paper/2020/hash/1b84c4cee2b8b3d823b30e2d604b1878-Abstract.html",
+    "reason": "先看 Facebook AI 构建的数据集示例，比较换掉图片或文字后，原来的判断为什么会改变。",
+    "reading_hint": "这篇研究图文表情包中的仇恨表达，先看摘要里作者怎样设计例子，让只看图或只看文字都容易误判。",
+    "verified_at": "2026-12-23"
+  },
+  {
+    "id": "tsinghua-sigs-load",
+    "name": "清华大学深圳国际研究生院 · Xuan Zhang、Xinwei Shen 研究组",
+    "kind": "团队公开作品",
+    "question_ids": [
+      "regional-load-forecast"
+    ],
+    "topics": [
+      "跨地区协作负荷预测"
+    ],
+    "work_keys": [
+      "doi:10.1109/tsg.2022.3215742",
+      "doi:10.1109/tsg.2023.3266342"
+    ],
+    "source_url": "https://www.sigs.tsinghua.edu.cn/en/2023/0421/c7436a62628/page.htm",
+    "source_location": "图 1 下方的研究组介绍及文末两项成果。图 2 展示不同能源主体，图 3 展示训练流程。",
+    "reason": "研究组讨论各地区怎样协作预测用电量。先沿图 2、图 3 的箭头看哪些信息需要交换，再回论文核对哪些明细留在本地。",
+    "publication": "A Hybrid Federated Learning Framework With Dynamic Task Allocation for Multi-Party Distributed Load Prediction",
+    "publication_url": "https://doi.org/10.1109/tsg.2022.3215742",
+    "works": [
+      {
+        "title": "A Hybrid Federated Learning Framework With Dynamic Task Allocation for Multi-Party Distributed Load Prediction",
+        "authors": [
+          "Haizhou Liu",
+          "Xuan Zhang",
+          "Xinwei Shen",
+          "Hongbin Sun",
+          "Mohammad Shahidehpour"
+        ],
+        "doi": "10.1109/tsg.2022.3215742",
+        "date": "2022-11-03",
+        "issue": "2023 年 5 月 · 14(3) · 2460-2472"
+      },
+      {
+        "title": "Boosted Multi-Task Learning for Inter-District Collaborative Load Forecasting",
+        "authors": [
+          "Haizhou Liu",
+          "Xuan Zhang",
+          "Hongbin Sun",
+          "Mohammad Shahidehpour"
+        ],
+        "doi": "10.1109/tsg.2023.3266342",
+        "date": "2023-04-11",
+        "issue": "2024 年 1 月 · 15(1) · 973-986"
+      }
+    ],
+    "verified_at": "2026-12-23"
+  },
+  {
+    "id": "acsac-2012-neamtiu",
+    "name": "Iulian Neamtiu",
+    "kind": "参考作者",
+    "is_person": true,
+    "question_ids": [
+      "android-permission-evolution"
+    ],
+    "topics": [
+      "Android 权限变化"
+    ],
+    "work_keys": [
+      "doi:10.1145/2420950.2420956"
+    ],
+    "source_url": "https://web.njit.edu/~ineamtiu/",
+    "source_location": "个人主页的 ACSAC 2012 论文条目及 Profiles 栏",
+    "publication": "Permission Evolution in the Android Ecosystem",
+    "publication_url": "https://web.njit.edu/~ineamtiu/pubs/acsac12wei.pdf#page=1",
+    "position_url": "https://people.njit.edu/profile/ineamtiu",
+    "affiliation": "University of California, Riverside",
+    "position": "NJIT · Professor, Computer Science",
+    "reason": "这位共同作者研究过 Android 权限随版本的变化。先看论文首页署名，再对照学校人员页。",
+    "verified_at": "2026-12-23"
+  }
+]

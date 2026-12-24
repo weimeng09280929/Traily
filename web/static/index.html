@@ -3,90 +3,530 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>科研 Agent 系统</title>
+    <title>Traily 研迹</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/static/assets/research-midnight-32.png?v=2" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/static/assets/research-midnight.svg?v=2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/assets/research-midnight-180.png?v=2" />
     <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/research-guide.css" />
+    <link rel="stylesheet" href="/static/research-document.css" />
+    <link rel="stylesheet" href="/static/conversation-home.css" />
+    <link rel="stylesheet" href="/static/ui-experience.css" />
+    <link rel="stylesheet" href="/static/direction-sources.css" />
+    <!-- 主题变量和组件配色在基础样式后加载。 -->
+    <link rel="stylesheet" href="/static/theme.css" />
+    <link rel="stylesheet" href="/static/theme-dark.css" />
+    <!-- 侧栏配色：不含具体色值，全部读 theme.css 提供的 --sb-*。
+         必须在上面几个之后加载，靠「后加载 + 同特异性」覆盖原来的深蓝。 -->
+    <link rel="stylesheet" href="/static/sidebar-light.css" />
+    <!-- 对话输入区重构（一体化圆角输入条 + 内嵌模型切换 + 手机端适配）。
+         必须排在 conversation-home.css / ui-experience.css 之后，
+         它要覆盖那两处写死的 textarea height:46px 和旧边框。 -->
+    <link rel="stylesheet" href="/static/composer.css" />
+    <!-- 主题切换：同步加载、不 defer —— 它要在首次绘制前把 data-theme 挂到
+         <html> 上，否则会先画一帧默认配色再跳到用户上次选的，看着像闪屏。 -->
+    <script src="/static/theme.js"></script>
 </head>
 <body>
-<div class="app">
+<div id="account-gate" class="account-gate" role="main">
+    <div class="account-shell">
+        <!-- 品牌区：整幅插画做底，不分左右两块。
+             原先这里是一块深色插画 + 一块纯白卡片，中间一条硬边，
+             眼睛一进来先看到「两半」，而不是「一个页面」。 -->
+        <div class="account-brand">
+            <div class="account-wordmark">
+                <img src="/static/assets/research-midnight.svg" alt="" width="42" height="42">
+                <span>Traily 研迹</span>
+            </div>
+            <div class="account-intro">
+                <p class="account-kicker">科研起点</p>
+                <h2>从好奇出发，<br>找到研究方向。</h2>
+                <p class="account-lede">
+                    一篇论文、一个兴趣、一次竞赛——都可以是入口。<br>
+                    沿着引文往上溯，看清它从哪来、谁在做、还能往哪走。
+                </p>
+                <ul class="account-traits">
+                    <li><b>溯</b>论文出处与版本脉络</li>
+                    <li><b>识</b>研究团队与其在研方向</li>
+                    <li><b>续</b>把零散线索收成自己的研究问题</li>
+                </ul>
+            </div>
+        </div>
+
+        <form id="account-form" class="account-card" novalidate>
+            <!-- 登录 -->
+            <section class="account-view" data-view="login">
+                <header class="account-head">
+                    <h1>回到你的研究里</h1>
+                    <p>项目、对话、已保存的资料都还在原处。</p>
+                </header>
+                <label class="account-field">邮箱
+                    <span class="account-entry">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="m3 6 8 6a1.8 1.8 0 0 0 2 0l8-6"/></svg>
+                        <input name="email" type="email" autocomplete="username" required maxlength="254" placeholder="请输入邮箱地址">
+                    </span>
+                </label>
+                <div class="account-password-field">
+                    <div class="account-password-label">
+                        <label for="login-password">密码</label>
+                        <button type="button" class="account-link" data-goto="forgot" hidden>忘记密码？</button>
+                    </div>
+                    <div class="account-password-control account-entry">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/></svg>
+                        <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256" placeholder="请输入密码">
+                        <button class="account-password-toggle" type="button" data-password-toggle="login-password" data-password-name="密码" aria-controls="login-password" aria-label="显示密码" aria-pressed="false" title="显示密码">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <button id="login-submit" class="account-primary" type="submit">登录</button>
+                <p class="account-foot" id="account-signup" hidden>还没有账号？<button type="button" class="account-link" data-goto="register">立即注册</button></p>
+            </section>
+
+            <!-- 注册 -->
+            <section class="account-view" data-view="register" hidden>
+                <header class="account-head">
+                    <h1>创建账号</h1>
+                    <p id="account-register-hint">验证邮箱并设置密码，注册后自动登录。</p>
+                </header>
+                <label class="account-field">邮箱
+                    <input name="email" type="email" autocomplete="username" required maxlength="254" placeholder="you@example.com">
+                </label>
+                <div class="account-password-field">
+                    <label for="reg-code">邮箱验证码</label>
+                    <div class="account-password-control">
+                        <input id="reg-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="6 位数字">
+                        <button class="account-send-code" type="button" data-send="login">获取验证码</button>
+                    </div>
+                </div>
+                <div class="account-password-field">
+                    <label for="reg-password">设置密码</label>
+                    <div class="account-password-control">
+                        <input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" aria-describedby="reg-password-help" placeholder="至少 8 位">
+                        <button class="account-password-toggle" type="button" data-password-toggle="reg-password" data-password-name="密码" aria-controls="reg-password" aria-label="显示密码" aria-pressed="false" title="显示密码">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="account-password-field">
+                    <label for="reg-confirm">确认密码</label>
+                    <div class="account-password-control">
+                        <input id="reg-confirm" name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" placeholder="再输一次">
+                        <button class="account-password-toggle" type="button" data-password-toggle="reg-confirm" data-password-name="确认密码" aria-controls="reg-confirm" aria-label="显示确认密码" aria-pressed="false" title="显示确认密码">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <p id="reg-password-help" class="account-help">8–256 个字符，建议混合大小写、数字与符号。</p>
+                <button id="register-submit" class="account-primary" type="submit">注册并登录</button>
+                <p class="account-foot">已有账号？<button type="button" class="account-link" data-goto="login">返回登录</button></p>
+            </section>
+
+            <!-- 忘记密码 -->
+            <section class="account-view" data-view="forgot" hidden>
+                <header class="account-head">
+                    <h1>重设密码</h1>
+                    <p>验证邮箱后设置新密码，完成后自动登录</p>
+                </header>
+                <label class="account-field">邮箱
+                    <input name="email" type="email" autocomplete="username" required maxlength="254" placeholder="you@example.com">
+                </label>
+                <div class="account-password-field">
+                    <label for="forgot-code">邮箱验证码</label>
+                    <div class="account-password-control">
+                        <input id="forgot-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="6 位数字">
+                        <button class="account-send-code" type="button" data-send="reset">获取验证码</button>
+                    </div>
+                </div>
+                <div class="account-password-field">
+                    <label for="forgot-password">新密码</label>
+                    <div class="account-password-control">
+                        <input id="forgot-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" placeholder="至少 8 位">
+                        <button class="account-password-toggle" type="button" data-password-toggle="forgot-password" data-password-name="新密码" aria-controls="forgot-password" aria-label="显示新密码" aria-pressed="false" title="显示新密码">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="account-password-field">
+                    <label for="forgot-confirm">确认新密码</label>
+                    <div class="account-password-control">
+                        <input id="forgot-confirm" name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" placeholder="再输一次">
+                        <button class="account-password-toggle" type="button" data-password-toggle="forgot-confirm" data-password-name="确认新密码" aria-controls="forgot-confirm" aria-label="显示确认新密码" aria-pressed="false" title="显示确认新密码">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                        </button>
+                    </div>
+                </div>
+                <button id="forgot-submit" class="account-primary" type="submit">重设密码并登录</button>
+                <p class="account-foot">想起来了？<button type="button" class="account-link" data-goto="login">返回登录</button></p>
+            </section>
+
+            <p id="account-message" class="account-message" role="status">正在核对登录状态…</p>
+        </form>
+    </div>
+</div>
+
+<!-- 设置面板：账号 / 外观 / 科研点 / 模型 / 密钥
+     原来是「科研点与模型」抽屉，功能齐备化之后它承载的是整个站点的设置，
+     所以标题和 id 都保留（id 是既有 JS 的契约），只把内容重排成账号在最上。 -->
+<div id="credit-drawer" class="credit-drawer" hidden role="dialog" aria-modal="true" aria-labelledby="credit-drawer-title">
+    <div class="credit-drawer-mask" data-credit-close></div>
+    <div class="credit-drawer-body">
+        <header class="credit-drawer-head">
+            <h2 id="credit-drawer-title">设置</h2>
+            <button type="button" class="credit-drawer-close" data-credit-close aria-label="关闭">×</button>
+        </header>
+
+        <!-- ===== 账号 =====
+             id 沿用小写的 credit-account-*，和抽屉里其它 credit-* 保持同一前缀，
+             方便在样式与测试里一次性定位这一组元素。 -->
+        <section class="credit-block" aria-labelledby="settings-account-title">
+            <h3 id="settings-account-title">账号</h3>
+            <div class="settings-account">
+                <div class="settings-account-avatar" id="settings-account-avatar" aria-hidden="true">·</div>
+                <div class="settings-account-info">
+                    <strong id="settings-account-email">正在读取…</strong>
+                    <small id="settings-account-mode">—</small>
+                </div>
+                <span class="settings-account-tag" id="settings-account-tag" hidden></span>
+            </div>
+            <!-- 已添加的其它账号：点一下直接切过去，不经过登录页。
+                 令牌由服务端用 httpOnly cookie 保管，这里只有邮箱。 -->
+            <div class="settings-accounts-list" id="settings-accounts-list" hidden></div>
+            <div class="settings-account-actions">
+                <!-- 加号添加账号：展开一个内联的邮箱+密码表单，加完自动切过去 -->
+                <button type="button" class="settings-action" id="settings-add-account">
+                    ＋ 添加账号
+                </button>
+                <button type="button" class="settings-action settings-action-quiet" id="settings-signout">
+                    退出登录
+                </button>
+            </div>
+            <!-- 内联添加表单。默认收起：绝大多数人只有一个账号，
+                 一直摆着两个输入框只会让面板显得复杂。
+
+                 这个表单**只负责添加已有账号**。新建账号走下面的独立弹窗——
+                 注册要多一代验证码、还要写清「注册完会切过去」，塞进这个
+                 抽屉里会把宽度压得很窄，验证码一行挤不下。 -->
+            <form class="settings-add-form" id="settings-add-form" hidden>
+                <p class="credit-hint">添加后可以直接在账号之间切换，不用每次都输密码。</p>
+                <input type="email" id="settings-add-email" placeholder="另一个账号的邮箱"
+                       autocomplete="username" maxlength="254" required>
+                <input type="password" id="settings-add-password" placeholder="该账号的密码"
+                       autocomplete="current-password" maxlength="256" required>
+                <div class="settings-add-actions">
+                    <button type="submit" class="settings-action" id="settings-add-submit">添加并切换</button>
+                    <button type="button" class="settings-action settings-action-quiet" id="settings-add-cancel">取消</button>
+                </div>
+                <!-- 注册入口。线上不开自助注册时由 can_register 收起来，
+                     而不是留一个点下去必然报错的按钮。 -->
+                <p class="settings-add-switch" id="settings-add-switch">
+                    <span>还没有账号？</span>
+                    <button type="button" class="settings-link" id="settings-add-goto-register">立即注册</button>
+                </p>
+            </form>
+            <p class="credit-hint" id="settings-account-hint"></p>
+        </section>
+
+        <!-- ===== 外观 ===== -->
+        <section class="credit-block">
+            <h3>外观</h3>
+            <div class="theme-options" role="radiogroup" aria-label="外观主题" data-theme-group>
+                <button type="button" class="theme-option" role="radio" aria-checked="true" data-theme-option="warm">
+                    <span class="theme-swatch theme-swatch-warm" aria-hidden="true"></span>
+                    <span>米白</span>
+                    <span class="theme-option-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-option="white">
+                    <span class="theme-swatch theme-swatch-white" aria-hidden="true"></span>
+                    <span>纯白</span>
+                    <span class="theme-option-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-option="green">
+                    <span class="theme-swatch theme-swatch-green" aria-hidden="true"></span>
+                    <span>绿色护眼</span>
+                    <span class="theme-option-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-option="classic">
+                    <span class="theme-swatch theme-swatch-classic" aria-hidden="true"></span>
+                    <span>经典</span>
+                    <span class="theme-option-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-option="dark">
+                    <span class="theme-swatch theme-swatch-dark" aria-hidden="true"></span>
+                    <span>暗色</span>
+                    <span class="theme-option-check" aria-hidden="true">✓</span>
+                </button>
+                <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-option="system">
+                    <span class="theme-swatch theme-swatch-system" aria-hidden="true"></span>
+                    <span>跟随系统</span>
+                    <span class="theme-option-check" aria-hidden="true">✓</span>
+                </button>
+            </div>
+            <p id="theme-hint" class="credit-hint" aria-live="polite">切换后立即生效，偏好保存在本设备。</p>
+        </section>
+
+        <section class="credit-block">
+            <h3>科研点</h3>
+            <div class="credit-balance-row">
+                <div>
+                    <div class="credit-balance" id="credit-balance">--</div>
+                    <div class="credit-balance-label" id="credit-mode">正在读取…</div>
+                </div>
+                <button type="button" class="credit-refresh" id="credit-refresh">刷新</button>
+            </div>
+            <div class="credit-bar"><div class="credit-bar-fill" id="credit-bar-fill"></div></div>
+            <p class="credit-hint" id="credit-hint"></p>
+        </section>
+
+        <section class="credit-block">
+            <h3>用哪个模型</h3>
+            <p class="credit-hint">不同模型单价差别很大。旗舰模型效果好但耗点快，日常检索用快速档更划算。</p>
+            <div id="model-groups" class="model-groups"></div>
+        </section>
+
+        <section class="credit-block">
+            <h3>用自己的 TokenDance 密钥</h3>
+            <p class="credit-hint">
+                接入后调用费用从你自己的 TokenDance 账户扣，不再消耗本站科研点。
+                密钥加密保存在服务端，不会回显、也不会出现在浏览器里。
+            </p>
+            <div id="own-key-status" class="own-key-status"></div>
+            <div class="own-key-actions">
+                <button type="button" id="own-key-oauth" class="own-key-oauth">用 TokenDance 授权</button>
+                <span class="own-key-or">或粘贴密钥</span>
+            </div>
+            <div class="own-key-form">
+                <input id="own-key-input" type="password" placeholder="sk-..." maxlength="512" autocomplete="off">
+                <button type="button" id="own-key-save">保存</button>
+            </div>
+            <p class="credit-hint" id="own-key-message"></p>
+            <!-- 接入成功后展开：真实钱包状态 + 对账 + 充值 -->
+            <div id="own-key-detail" class="own-key-detail" hidden>
+                <div class="own-key-metrics">
+                    <div class="own-key-metric">
+                        <span class="own-key-metric-label">账户余额</span>
+                        <span class="own-key-metric-value" id="own-key-balance">--</span>
+                    </div>
+                    <div class="own-key-metric">
+                        <span class="own-key-metric-label">累计已用</span>
+                        <span class="own-key-metric-value" id="own-key-used">--</span>
+                    </div>
+                    <div class="own-key-metric">
+                        <span class="own-key-metric-label">本周限额</span>
+                        <span class="own-key-metric-value" id="own-key-quota">--</span>
+                    </div>
+                </div>
+                <div class="own-key-detail-actions">
+                    <button type="button" id="own-key-reconcile">对账（最近调用）</button>
+                    <button type="button" id="own-key-topup">充值</button>
+                </div>
+                <div id="own-key-reconcile-list" class="own-key-reconcile" hidden></div>
+                <div id="own-key-topup-panel" class="own-key-topup" hidden>
+                    <p class="credit-hint">
+                        充值金额进入**你自己的 TokenDance 账户**，本站不经手资金。
+                        电脑端扫码支付，手机端走支付宝。
+                    </p>
+                    <div class="own-key-topup-row">
+                        <input id="own-key-topup-amount" type="number" min="1" max="100000" step="1" value="10">
+                        <span class="own-key-topup-unit">元</span>
+                        <button type="button" id="own-key-topup-create">生成支付码</button>
+                    </div>
+                    <div id="own-key-topup-qr" class="own-key-topup-qr" hidden></div>
+                    <p class="credit-hint" id="own-key-topup-status"></p>
+                </div>
+            </div>
+        </section>
+
+        <section class="credit-block">
+            <h3>最近消耗</h3>
+            <div id="credit-usage" class="credit-usage">加载中…</div>
+        </section>
+    </div>
+</div>
+
+<!-- 注册新账号弹窗。
+     为什么要单独开一个弹窗而不是塞进设置抽屉：注册要填「邮箱 + 验证码 +
+     密码 + 确认密码」四行，其中验证码那行还要摆一个「获取验证码」按钮。
+     设置抽屉只有 300 多像素宽，四行挤进去每行都会被压得很窄，验证码那行
+     更是放不下。弹窗有整屏的宽度，可以用和登录页同一套输入框样式。
+
+     这里刻意**复用 .account-card 那一套类名**：注册表单和登录页长得一样，
+     用户不用重新认一次界面；样式只写一份，改登录页时这里自动跟着变。
+
+     它是独立的顶层元素（不在 #credit-drawer 里），因为设置抽屉关闭时
+     整个 #credit-drawer 会被隐藏，弹窗若嵌在里面会跟着一起消失。 -->
+<div id="account-register-dialog" class="register-dialog" hidden role="dialog"
+     aria-modal="true" aria-labelledby="register-dialog-title">
+    <div class="register-dialog-mask" data-register-close></div>
+    <form class="account-card register-dialog-card" id="register-dialog-form" novalidate>
+        <header class="account-head register-dialog-head">
+            <h1 id="register-dialog-title">创建账号</h1>
+            <p>验证邮箱后即可开始，注册成功会自动切换过去</p>
+            <button type="button" class="register-dialog-close" data-register-close
+                    aria-label="关闭注册弹窗" title="关闭">×</button>
+        </header>
+
+        <label class="account-field">邮箱
+            <input id="register-dialog-email" name="email" type="email"
+                   autocomplete="username" required maxlength="254"
+                   placeholder="you@example.com">
+        </label>
+
+        <!-- 验证码行：两种环境都显示，因为两种环境都要过验证码。
+             差别只在码从哪来——线上发到邮箱，本机没有邮件通道，
+             由服务端随响应把码带回来、显示在下面的内联框里。 -->
+        <div class="account-password-field" id="register-dialog-code-field">
+            <label for="register-dialog-code">验证码</label>
+            <div class="account-password-control">
+                <input id="register-dialog-code" name="code" type="text"
+                       inputmode="numeric" autocomplete="one-time-code"
+                       maxlength="12" placeholder="6 位数字">
+                <button class="account-send-code" type="button" id="register-dialog-send">获取验证码</button>
+            </div>
+        </div>
+
+        <!-- 本机验证码展示区。只在 accounts 模式出现——那里没有邮件通道，
+             码必须显示出来用户才知道填什么。线上保持隐藏，码只走邮箱，
+             不把凭据摆在屏幕上。 -->
+        <div class="register-inline-code" id="register-dialog-inline-code" hidden>
+            <span class="register-inline-label">本次验证码</span>
+            <code class="register-inline-value" id="register-dialog-inline-value"></code>
+            <button type="button" class="register-inline-fill" id="register-dialog-inline-fill">填入</button>
+        </div>
+
+        <div class="account-password-field">
+            <label for="register-dialog-password">设置密码</label>
+            <div class="account-password-control">
+                <input id="register-dialog-password" name="password" type="password"
+                       autocomplete="new-password" minlength="8" maxlength="256"
+                       aria-describedby="register-dialog-help" placeholder="至少 8 位">
+                <button class="account-password-toggle" type="button"
+                        data-register-password-toggle="register-dialog-password"
+                        data-password-name="密码"
+                        aria-controls="register-dialog-password"
+                        aria-label="显示密码" aria-pressed="false" title="显示密码">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <div class="account-password-field">
+            <label for="register-dialog-confirm">确认密码</label>
+            <div class="account-password-control">
+                <input id="register-dialog-confirm" name="confirm_password" type="password"
+                       autocomplete="new-password" minlength="8" maxlength="256"
+                       placeholder="再输一次">
+                <button class="account-password-toggle" type="button"
+                        data-register-password-toggle="register-dialog-confirm"
+                        data-password-name="确认密码"
+                        aria-controls="register-dialog-confirm"
+                        aria-label="显示确认密码" aria-pressed="false" title="显示确认密码">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="password-eye-slash" d="m3 3 18 18"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <p id="register-dialog-help" class="account-help">8–256 个字符，建议混合大小写、数字与符号。</p>
+        <p class="account-help register-dialog-note">
+            注册成功后会自动切到新账号，当前账号仍留在列表里，随时可以切回来。
+        </p>
+
+        <button id="register-dialog-submit" class="account-primary" type="submit">注册并切换</button>
+        <p id="register-dialog-message" class="account-message" role="status"></p>
+    </form>
+</div>
+
+<div class="app" hidden>
     <!-- 左侧导航 -->
     <aside class="sidebar">
         <div class="sidebar-header">
-            <h1 class="sidebar-title">科研 Agent 系统</h1>
-            <div class="sidebar-subtitle">Scientific Research Assistant</div>
+            <div class="sidebar-brand">
+                <img src="/static/assets/research-midnight.svg" alt="" width="35" height="35">
+                <h1 class="sidebar-title">Traily 研迹</h1>
+            </div>
+            <button type="button" id="ch-sidebar-collapse" class="ch-sidebar-toggle" aria-label="收起侧栏" title="收起侧栏">◧</button>
+            <div id="account-controls" hidden>
+                <span id="account-email"></span>
+                <div id="credit-panel">
+                    <!-- 科研点徽标保留在侧栏：余额是需要随时瞟一眼的信息，
+                         不该每次都要先打开设置。点它仍然进设置面板。 -->
+                    <button type="button" id="credit-badge" title="查看科研点明细">科研点 --</button>
+                    <!-- credit-manage 保留为隐藏别名：credits.js 与既有测试都引用了它，
+                         删掉会让那些地方报 null。设置面板的钥匙入口才是现在的主路径。 -->
+                    <button type="button" id="credit-manage" hidden>密钥</button>
+                </div>
+                <button type="button" id="account-logout">退出</button>
+                <!-- 只有管理员能看到；普通用户点了也只会被服务端挡回去 -->
+                <a href="/admin" id="admin-entry" class="admin-entry" hidden>管理后台</a>
+            </div>
         </div>
         <nav class="nav" id="nav">
-            <div class="nav-section">项目</div>
-            <div class="nav-item" data-page="dashboard">
-                <span>总览 Dashboard</span>
-            </div>
-            <div class="nav-item" data-page="create">
-                <span>新建项目</span>
-            </div>
-            <div class="nav-item" data-page="topic-discovery">
-                <span>方向推荐</span>
-                <span class="nav-badge muted" id="badge-topic-discovery" style="display:none">!</span>
-            </div>
-            <div class="nav-item" data-page="progress">
-                <span>研究进度</span>
-                <span class="nav-badge muted" id="badge-progress" style="display:none">0</span>
-            </div>
-            <div class="nav-section">基本任务 · 文献调研</div>
-            <div class="nav-item" data-page="research-report">
-                <span>调研报告（含研究缺口）</span>
-                <span class="nav-badge muted" id="badge-report-gaps" style="display:none">0</span>
-            </div>
+            <button type="button" class="nav-new" id="ch-new">＋ 新研究</button>
+            <button type="button" class="ch-side-link" id="ch-project-new" disabled>在本项目新建对话</button>
+            <div class="nav-item" data-page="discovery"><span>发现研究线索</span></div>
+            <section class="ch-current-materials" aria-label="当前项目资料">
+            <div class="nav-section">当前项目资料</div>
+            <button type="button" id="ch-current-project" class="ch-current-project">尚未选择项目</button>
             <div class="nav-item" data-page="papers">
-                <span>论文浏览</span>
+                <span>文献与资料</span>
                 <span class="nav-badge muted" id="badge-papers" style="display:none">0</span>
             </div>
-            <div class="nav-item" data-page="materials">
-                <span>材料知识</span>
-                <span class="nav-badge muted" id="badge-materials" style="display:none">0</span>
-            </div>
-            <div class="nav-section">路线 A · 构效关系发现</div>
-            <div class="nav-item" data-page="discovery">
-                <span>发现概览</span>
-                <span class="nav-badge muted" id="badge-discovery" style="display:none">0</span>
-            </div>
-            <div class="nav-item" data-page="discovery-detail">
-                <span>发现详情与可视化</span>
-            </div>
-            <div class="nav-item" data-page="materials-cv">
-                <span>Materials 交叉验证</span>
-            </div>
-            <div class="nav-item" data-page="method-alignment">
-                <span>方法↔代码对齐</span>
-            </div>
-            <div class="nav-section">产出物</div>
-            <div class="nav-item" data-page="claims">
-                <span>Claim</span>
-                <span class="nav-badge muted" id="badge-claims" style="display:none">0</span>
-            </div>
             <div class="nav-item" data-page="experiments">
-                <span>实验</span>
+                <span>研究方案</span>
                 <span class="nav-badge muted" id="badge-experiments" style="display:none">0</span>
             </div>
-            <div class="nav-section">协作</div>
             <div class="nav-item" data-page="notes">
-                <span>灵感笔记</span>
+                <span>笔记</span>
                 <span class="nav-badge muted" id="badge-notes" style="display:none">0</span>
             </div>
-            <div class="nav-item" data-page="human">
-                <span>人工节点</span>
-                <span class="nav-badge" id="badge-human" style="display:none">!</span>
+            <details class="nav-more"><summary>更多</summary>
+            <div class="nav-item" data-page="human"><span>待确认事项</span><span class="nav-badge" id="badge-human" style="display:none">!</span></div>
+            <div class="nav-item" data-page="methods">
+                <span>研究指南</span>
+            </div>
+            <div class="nav-item" data-page="progress">
+                <span>任务活动</span>
+                <span class="nav-badge muted" id="badge-progress" style="display:none">0</span>
+            </div>
+            <div class="nav-item" data-page="topic-discovery">
+                <span>选题探索</span>
+                <span class="nav-badge muted" id="badge-topic-discovery" style="display:none">!</span>
+            </div>
+            <div class="nav-item" data-page="research-report">
+                <span>研究现状</span>
+                <span class="nav-badge muted" id="badge-report-gaps" style="display:none">0</span>
+            </div>
+            <div class="nav-item" data-page="gaps">
+                <span>研究问题</span>
+                <span class="nav-badge muted" id="badge-gaps" style="display:none">0</span>
+            </div>
+            <div class="nav-item" data-page="writing">
+                <span>历史材料</span>
+                <span class="nav-badge muted" id="badge-writing" style="display:none">0</span>
+            </div>
+            </details>
+            </section>
+            <div class="ch-history-scroll" aria-label="项目与对话历史" tabindex="0">
+            <section class="ch-project-nav" aria-label="最近对话">
+                <button type="button" class="ch-side-heading ch-group-toggle" id="ch-recent-group" aria-expanded="true" aria-controls="ch-recent-body">最近对话</button>
+                <div id="ch-recent-body">
+                <label for="ch-conversation-search" class="rg-sr-only">搜索对话或所属项目</label><input id="ch-conversation-search" type="search" placeholder="搜索对话…" maxlength="200" disabled />
+                <div id="ch-conversations" aria-live="polite"></div>
+                <button type="button" class="ch-side-link" id="ch-conversation-collapse" hidden>收起对话</button>
+                </div>
+            </section>
+            <section class="ch-project-nav" aria-label="项目">
+                <button type="button" class="ch-side-heading ch-group-toggle" id="ch-project-group" aria-expanded="true" aria-controls="ch-project-body">项目</button>
+                <div id="ch-project-body">
+                <label for="ch-project-search" class="rg-sr-only">搜索项目</label>
+                <input id="ch-project-search" type="search" placeholder="搜索项目…" />
+                <div id="ch-projects" aria-live="polite"></div>
+                <button type="button" class="ch-side-link" id="ch-project-expand" aria-expanded="false">展开更多</button>
+                <button type="button" class="ch-side-link" id="ch-project-manage">管理全部项目</button>
+                </div>
+            </section>
             </div>
         </nav>
-        <div class="sidebar-download" id="sidebar-download" style="display:none">
-            <div class="sidebar-download-head">
-                <span class="sidebar-download-title">📥 快速下载</span>
-            </div>
-            <select class="sidebar-download-fmt" id="sidebar-download-fmt">
-                <option value="md">Markdown (.md)</option>
-                <option value="docx">Word (.docx)</option>
-                <option value="pdf">PDF (.pdf)</option>
-            </select>
-            <div class="sidebar-download-list" id="sidebar-download-list"></div>
-        </div>
         <div class="sidebar-notes" id="sidebar-notes" style="display:none">
             <div class="sidebar-notes-head">
                 <span class="sidebar-notes-title">科研灵感记录</span>
@@ -98,18 +538,26 @@
             <div class="sidebar-notes-list" id="sidebar-notes-list"></div>
         </div>
         <div class="sidebar-footer">
-            v0.1.0 · Dry-Run Demo
-            v0.2.0 · GOAI 赛道三·方向三
+            <button type="button" id="settings-entry" aria-label="设置" aria-haspopup="dialog" aria-controls="credit-drawer">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9.5 2-.6 2.5-1.7 1L4.7 5 2.2 9.3 4.1 11v2l-1.9 1.7L4.7 19l2.5-.5 1.7 1 .6 2.5h5l.6-2.5 1.7-1 2.5.5 2.5-4.3-1.9-1.7v-2l1.9-1.7L19.3 5l-2.5.5-1.7-1-.6-2.5Z"/>
+                    <circle cx="12" cy="12" r="3.4"/>
+                </svg>
+                设置
+            </button>
+            <button type="button" id="ch-sidebar-help" class="ch-side-link">使用帮助</button>
         </div>
     </aside>
 
     <!-- 主内容区 -->
     <div class="main">
         <header class="topbar">
+            <button class="btn btn-secondary" id="ch-menu" aria-label="展开或收起项目导航" aria-controls="nav" aria-expanded="false">☰</button>
+            <img class="topbar-brand-mark" src="/static/assets/research-midnight.svg" alt="Traily 研迹" width="26" height="26">
             <div class="topbar-breadcrumb" id="topbar-breadcrumb">
-                <span class="breadcrumb-root" id="breadcrumb-root">科研 Agent 系统</span>
+                <span class="breadcrumb-root" id="breadcrumb-root">Traily 研迹</span>
                 <span class="breadcrumb-sep">›</span>
-                <span class="breadcrumb-current" id="topbar-title">总览 Dashboard</span>
+                <span class="breadcrumb-current" id="topbar-title">项目总览</span>
             </div>
             <div class="topbar-spacer"></div>
             <div class="topbar-status" id="topbar-status" style="display:none">
@@ -121,13 +569,62 @@
                 <strong id="current-project-id">未创建</strong>
             </div>
             <button class="topbar-help" id="topbar-help" title="查看快捷键与帮助">?</button>
+            <button class="btn guide-toggle" id="research-guide-toggle">返回科研对话</button>
         </header>
+        <div class="research-layout" id="research-layout">
+        <section class="research-main" aria-label="项目工作区">
         <!-- 流程导航条：独立容器，不被页面内容 clear 影响（灵感笔记页隐藏） -->
         <div class="flow-nav-host" id="flow-nav-host"></div>
         <main class="content" id="content">
             <!-- 由 app.js 渲染 -->
             <div class="loading">加载中…</div>
         </main>
+        </section>
+        <aside id="research-guide" class="research-guide" aria-label="科研指导">
+            <div class="rg-heading"><div><span class="rg-kicker">RESEARCH COPILOT</span><h2>科研指导</h2></div><button id="rg-close" class="rg-icon" aria-label="收起科研指导" title="收起科研指导">×</button></div>
+            <p class="rg-description">围绕当前项目讨论，保留你的研究判断。</p>
+            <div class="rg-context"><span id="rg-page">总览</span><span id="rg-mode">准备就绪</span></div>
+            <p id="rg-focus" class="rg-focus" hidden></p>
+            <div class="rg-tabs" role="tablist" aria-label="科研指导内容">
+                <button id="rg-chat-tab" role="tab" aria-selected="true" aria-controls="rg-chat">项目对话</button>
+                <button id="rg-records-tab" role="tab" aria-selected="false" aria-controls="rg-records">研究记录</button>
+            </div>
+            <section id="rg-chat" class="rg-chat" role="tabpanel" aria-labelledby="rg-chat-tab">
+                <div id="rg-starters" class="rg-starters"></div>
+                <details class="rg-materials"><summary>对话参考材料 <span id="rg-material-count"></span></summary><div id="rg-materials"></div></details>
+                <div class="rg-thread-tools"><button id="rg-refresh" type="button">刷新材料</button><button id="rg-latest" type="button">最新对话 ↓</button></div>
+                <div id="rg-messages" class="rg-messages" role="log" aria-label="项目对话记录" aria-live="polite" tabindex="0"></div>
+                <div id="rg-error" class="rg-error" role="status" hidden></div>
+                <form id="rg-form" class="rg-form">
+                    <div class="rg-composer">
+                        <label for="rg-input" class="rg-sr-only">向科研指导提问</label>
+                        <textarea id="rg-input" maxlength="6000" rows="1" placeholder="讨论当前方向、论文，或下一步怎么做…"></textarea>
+                        <!-- 模型切换放在输入框正上方：写东西的时候顺手就能换，
+                             不用为了换个模型先把整个设置抽屉拉开再关掉。 -->
+                        <div class="rg-composer-bar">
+                            <div class="rg-model" id="rg-model">
+                                <button type="button" id="rg-model-btn" class="rg-model-btn"
+                                        aria-haspopup="listbox" aria-expanded="false"
+                                        aria-labelledby="rg-model-label">
+                                    <span class="rg-model-dot" aria-hidden="true"></span>
+                                    <span id="rg-model-label">默认模型</span>
+                                    <svg class="rg-model-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                                </button>
+                                <div id="rg-model-menu" class="rg-model-menu" role="listbox" aria-label="选择模型" hidden></div>
+                            </div>
+                            <div class="rg-composer-actions">
+                                <span class="rg-composer-hint">Ctrl / ⌘ + Enter</span>
+                                <button id="rg-send" type="submit" class="rg-send" aria-label="发送">
+                                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+            </section>
+            <section id="rg-records" class="rg-records" role="tabpanel" aria-labelledby="rg-records-tab" hidden></section>
+        </aside>
+        </div>
     </div>
 </div>
 
@@ -149,14 +646,7 @@
         <div class="help-panel-body">
             <div class="help-section">
                 <div class="help-section-title">键盘快捷键</div>
-                <div class="help-row"><kbd>1</kbd> - <span>总览 Dashboard</span></div>
-                <div class="help-row"><kbd>2</kbd> - <span>新建项目</span></div>
-                <div class="help-row"><kbd>3</kbd> - <span>研究进度</span></div>
-                <div class="help-row"><kbd>4</kbd> - <span>调研报告</span></div>
-                <div class="help-row"><kbd>5</kbd> - <span>论文浏览</span></div>
-                <div class="help-row"><kbd>6</kbd> - <span>发现概览</span></div>
-                <div class="help-row"><kbd>7</kbd> - <span>Claim 列表</span></div>
-                <div class="help-row"><kbd>8</kbd> - <span>实验列表</span></div>
+                <div id="help-navigation"></div>
                 <div class="help-row"><kbd>?</kbd> / <kbd>F1</kbd> - <span>打开本帮助</span></div>
                 <div class="help-row"><kbd>Esc</kbd> - <span>关闭弹窗</span></div>
                 <div class="help-row"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> - <span>提交灵感笔记/表单</span></div>
@@ -166,16 +656,16 @@
                 <div class="help-flow">
                     <span class="help-flow-step">1. 新建项目</span>
                     <span class="help-flow-arrow">→</span>
-                    <span class="help-flow-step">2. 等待运行</span>
+                    <span class="help-flow-step">2. 选题与阅读</span>
                     <span class="help-flow-arrow">→</span>
-                    <span class="help-flow-step">3. 处理人工节点</span>
+                    <span class="help-flow-step">3. 确认研究问题</span>
                     <span class="help-flow-arrow">→</span>
-                    <span class="help-flow-step">4. 查看产出</span>
+                    <span class="help-flow-step">4. 形成并审阅方案</span>
                 </div>
             </div>
             <div class="help-section">
                 <div class="help-section-title">产物下载</div>
-                <p class="help-note">每个页面顶部「下载产出」支持 Markdown / Word / PDF 三种格式。</p>
+                <p class="help-note">在科研对话顶部打开「下载当前产物」。完整方案在「研究材料」或「研究方案」中审阅；草案须明确采纳后才成为正式方案。历史材料仍可查看与导出。</p>
             </div>
         </div>
     </div>
@@ -183,6 +673,52 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js"></script>
+<template id="ch-home-introduction">
+    <h2>从一个科研兴趣，逐步形成有依据的研究问题与方法草案。</h2>
+    <p class="ch-home-position">面向科研新手，围绕研究问题组织讨论，让资料、判断依据和方法草案逐步积累在同一个项目中。</p>
+    <details class="ch-home-flow">
+        <summary>研究引导：六步可往返，从适合你的地方开始</summary>
+        <ol class="ch-home-steps">
+            <li><strong>说说兴趣与条件</strong><p>通过对话了解方向、已有基础、时间和资源。不知道具体题目也可以开始。</p></li>
+            <li><strong>逐步明确研究方向</strong><p>结合你的回答缩小范围，确定值得进一步了解的问题。</p></li>
+            <li><strong>导入或检索文献</strong><p>整理相关资料，区分标题、摘要和正文。联网检索需明确发起，受当前服务配置、额度和来源可用性限制。</p></li>
+            <li><strong>结合资料讨论</strong><p>讨论研究做了什么、依据与限制，整理值得追问的问题；以实际读取内容为准。</p></li>
+            <li><strong>确认研究问题与创新点候选</strong><p>区分文献支持的内容与待验证设想，由你决定是否采用；不保证候选具有创新性。</p></li>
+            <li><strong>形成方法草案</strong><p>讨论步骤、资源、比较方式和可行性，审阅后明确采纳。</p></li>
+        </ol>
+        <p class="ch-home-flow-note">这些步骤可以往返，不必逐项完成。已有方向或已有论文，都可以从对应入口开始。</p>
+    </details>
+    <p class="ch-home-relationship">项目像一个持续研究课题的资料文件夹，集中保存文献、笔记、已确认的研究问题和正式方案。一个项目可以开启多段独立对话，分别讨论不同问题。后续讨论可以参考已保存的项目信息，具体使用范围以实际读取内容为准。</p>
+    <div class="ch-openers">
+        <button type="button" data-entry="0">第一次做研究，带我入门。<span>只填入开场文字；发送后讨论兴趣与条件，逐步整理可选方向。</span></button>
+        <button type="button" data-entry="1">我有方向，想了解研究现状。<span>只填入开场文字；发送后讨论方向与资料需求，不会直接检索。</span></button>
+        <button type="button" data-entry="2">我有研究问题，想设计或完善方案。<span>只填入开场文字；发送后核对问题与方法，满足依据条件后才可生成待审阅草案。</span></button>
+    </div>
+    <div class="ch-home-starts"><button type="button" class="ch-text-button" data-home-action="upload">我已有论文，先添加资料</button><button type="button" class="ch-text-button" data-home-action="projects">选择已有项目</button></div>
+    <small>研究引导止于方案设计，不执行实验、训练或论文生成，也不保证创新成立。</small>
+</template>
+
+<!-- Inert manifest: local-auth loads these in order after resolving identity. --><script type="text/plain" data-account-script src="/static/vendor/marked/marked.min.js"></script>
+<script type="text/plain" data-account-script src="/static/vendor/dompurify/purify.min.js"></script>
+<script type="text/plain" data-account-script src="/static/research-document.js"></script>
+<script type="text/plain" data-account-script src="/static/resource-protection.js"></script>
+<script type="text/plain" data-account-script src="/static/vendor/mathjax/tex-svg-full.js"></script>
+<script type="text/plain" data-account-script src="/static/research-navigation.js"></script>
+<script type="text/plain" data-account-script src="/static/research-flow.js"></script>
+<script type="text/plain" data-account-script src="/static/project-management.js"></script>
+<script type="text/plain" data-account-script src="/static/project-background.js"></script>
+<script type="text/plain" data-account-script src="/static/channel-evaluation.js"></script>
+<script type="text/plain" data-account-script src="/static/direction-sources.js"></script>
+<script type="text/plain" data-account-script src="/static/conversation-home.js"></script>
+<script type="text/plain" data-account-script src="/static/project-library.js"></script>
+<script type="text/plain" data-account-script src="/static/workspace-overview.js"></script>
+<script type="text/plain" data-account-script src="/static/research-guide.js"></script>
+<script type="text/plain" data-account-script src="/static/model-picker.js"></script>
+<script type="text/plain" data-account-script src="/static/paper-identity.js"></script>
+<script type="text/plain" data-account-script src="/static/discovery.js"></script>
+<script type="text/plain" data-account-script src="/static/app.js"></script>
+<script src="/static/local-auth.js"></script>
+<script src="/static/qrcode.js"></script>
+<script src="/static/credits.js"></script>
 </body>
 </html>

@@ -1,0 +1,38 @@
+{
+  "id": "policy-location",
+  "version": "2026-12-23",
+  "question_ids": ["app-policy-purpose"],
+  "topics": ["隐私政策分析", "隐私政策", "mobile app privacy policy analysis"],
+  "title": "两款天气 App 怎样说明位置数据的用途？",
+  "boundary": "“所选段落未提及”只描述这一小段。整份政策的披露情况和 App 的实际行为需要另找证据。",
+  "reading": {
+    "title": "MAPS: Scaling Privacy Compliance Analysis to a Million Apps",
+    "credit": "Sebastian Zimmeck、Peter Story 等 · 2019 · Proceedings on Privacy Enhancing Technologies",
+    "location": "第 3 节 The APP-350 Corpus · PDF 第 4 页（文章第 69 页）",
+    "url": "https://petsymposium.org/popets/2019/popets-2019-0037.pdf#page=4",
+    "publication_url": "https://petsymposium.org/popets/2019/popets-2019-0037.php",
+    "description": "研究者把政策中的数据实践拆成可标注的描述，例如谁可以访问哪类位置数据。你可以借用这种读法，把数据类型、用途和接收方分开记录。",
+    "prompt": "先读第 3 节开头。作者怎样区分泛指的位置与具体的 GPS 位置？试着在下面两段政策中圈出对应的数据类型，再找说明用途的词。",
+    "excerpt": "The nature of a practice may be general (e.g., “We access your location information”) or specific (e.g., “We access your GPS location information”).",
+    "action": "看作者怎样标注位置数据"
+  },
+  "materials": [
+    {"id":"windy-location","name":"Windy.com 隐私政策","credit":"Windyty, SE","version":"发布日期未核实","checked":"2026-12-22","location":"Website and the App → Geographic area-related services","url":"https://account.windy.com/agreements/windy-privacy-policy#:~:text=To%20provide%20these%20Services","context":"前一句介绍按所在地区提供的天气服务，包括手机天气小组件和雷达信息。下句的 these Services 指这些功能。","excerpt":"To provide these Services, we need to collect and use information on your current location (through the GPS module in your device or your IP address)."},
+    {"id":"accuweather-location","name":"AccuWeather 隐私政策","credit":"AccuWeather, Inc.","version":"最后修订 2025-10-31","checked":"2026-12-12","location":"第 2 节 What information do we collect? → Information Your device provides passively","url":"https://legal.accuweather.com/privacy-policy/#:~:text=Basic%20AccuWeather%20app%20features%20will%20still%20function","excerpt":"Basic AccuWeather app features will still function if You choose not to share Your device location data to receive personalized content and advertising."}
+  ],
+  "fields": [
+    {"id":"data","label":"提到哪类数据？","choices":["所选段落未提及"]},
+    {"id":"purpose","label":"写明了什么用途？","choices":["所选段落未提及","表述不清"]},
+    {"id":"sharing","label":"说明与谁共享了吗？","choices":["所选段落未提及","表述不清"]}
+  ],
+  "observation_hint": "哪一段更容易判断位置数据的用途？写下依据，也可以写你为什么判断不了。",
+  "scope_hint": "例如：位置数据用于提供天气服务的表述",
+  "candidate": {
+    "title": "同类天气 App 的隐私政策能否用同一规则辨认位置数据用途？",
+    "object": "天气类 App 隐私政策中的位置数据披露",
+    "materials": "先明确 App 纳入标准和政策核对日期，再选同类样本。练习的两段摘录用于说明问题从何而来。",
+    "method": "按同一规则标注位置数据类型、明确写出的用途及接收方，另记表述含糊或本段未提及的情况。",
+    "output": "带政策版本和原句定位的对照表，以及一页关于表述差异的观察。",
+    "unknowns": "核对完整政策的其他章节、各 App 的地区和版本差异，以及标注规则是否能由另一位读者复用。"
+  }
+}

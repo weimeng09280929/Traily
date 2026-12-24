@@ -1,0 +1,843 @@
+/* 主题选择保存在设备上。跟随系统复用纯白和暗色两套变量。 */
+
+:root,
+html:not([data-theme]),
+html[data-theme="warm"] {
+    /* ---- 侧栏：暖米白 ---- */
+    --sb-bg: #faf8f3;            /* 米白底 */
+    --sb-bg-soft: #f3efe6;       /* 次级块（输入框底、按钮底） */
+    --sb-border: #e6dfd2;        /* 常规分隔线 */
+    --sb-border-soft: #ece7db;   /* 更浅的分隔线 */
+    --sb-text: #33302b;          /* 主文字：暖深灰，不是纯黑 */
+    --sb-text-soft: #6f675c;     /* 次级文字 */
+    /* 说明文字 / 占位符（分组标题、副标题、时间戳都在用它）。
+       原先是 #9a9184 → #7d7466，前者对米白只有 2.93:1，后者 4.34:1，
+       都过不了 WCAG AA 对小字的 4.5:1。这里再压一档到 5.56:1，
+       对次级底 --sb-bg-soft 也有 5.15:1——因为同一批元素也会落在浅一档的底上。 */
+    --sb-text-muted: #6c6356;
+    --sb-hover: #f1ebe0;         /* 悬停底 */
+    --sb-active-bg: #eae2d2;     /* 选中底 */
+    --sb-accent: #8c6f4a;        /* 暖棕金：主按钮、选中条、徽标 */
+    --sb-accent-strong: #6f5636;
+    --sb-on-accent: #ffffff;     /* 强调色上的文字 */
+
+    /* 侧栏内部的小面板（搜索框、重命名弹层、笔记条）比侧栏底更亮一档 */
+    --sb-input-bg: #ffffff;
+    --sb-panel-bg: #ffffff;
+    --sb-panel-shadow: #4a3f2e1f;
+    --sb-badge-muted-bg: #ded5c4;
+    --sb-danger: #9a5311;        /* 深橙：浅底上的错误提示 */
+
+    /* 低余额 / 自带密钥两种状态的「底 + 边 + 字」三联 */
+    --sb-warn-bg: #fbf1dc;
+    --sb-warn-border: #c99a4e;
+    --sb-warn-text: #8a5a12;
+    --sb-ok-bg: #eaf3ec;
+    --sb-ok-border: #6c9b78;
+    --sb-ok-text: #2f6440;
+
+    /* 滚动条与手机端抽屉遮罩 */
+    --sb-scroll-thumb: #ded5c5;
+    --sb-scroll-thumb-hover: #cbbfa9;
+    --sb-scrim: #2b241a3d;
+
+    /* ---- 整页 ---- */
+    /* 只暖化最外层背景。卡片仍是纯白、边框仍沿用原色，
+       理由是主区的 --color-border / --color-surface-alt 有 160+ 处引用，
+       整体暖化等于把主区配色重做一遍，超出「侧栏换配色」这件事的范围。 */
+    --color-bg: #f7f4ed;
+    --color-heading: #1c3d5a;    /* 标题/链接文字色，与 --color-primary 同值 */
+}
+
+html[data-theme="white"] {
+    /* ---- 侧栏：纯白 ---- */
+    --sb-bg: #ffffff;
+    --sb-bg-soft: #f6f7f9;
+    --sb-border: #e3e7ec;
+    --sb-border-soft: #eef1f4;
+    --sb-text: #1f2933;
+    --sb-text-soft: #55606b;
+    --sb-text-muted: #667079;    /* 对纯白 5.05:1、对次白底 4.71:1，过 AA */
+    --sb-hover: #f1f4f7;
+    --sb-active-bg: #e8eff5;
+    --sb-accent: #1c3d5a;        /* 沿用主区的深蓝，白色侧栏与主区同一套色调 */
+    --sb-accent-strong: #122a40;
+    --sb-on-accent: #ffffff;
+
+    --sb-input-bg: #ffffff;
+    --sb-panel-bg: #ffffff;
+    --sb-panel-shadow: #0f1e3226;
+    --sb-badge-muted-bg: #dfe5eb;
+    --sb-danger: #a83232;
+
+    --sb-warn-bg: #fbf3dc;
+    --sb-warn-border: #e0a355;
+    --sb-warn-text: #8a5a12;
+    --sb-ok-bg: #e6f4ec;
+    --sb-ok-border: #6fae8a;
+    --sb-ok-text: #2f6440;
+
+    --sb-scroll-thumb: #d3dae1;
+    --sb-scroll-thumb-hover: #bcc6d0;
+    --sb-scrim: #0b182544;
+
+    /* ---- 整页 ---- */
+    --color-bg: #f5f7fa;
+    --color-heading: #1c3d5a;
+}
+
+/* 深色表面、文字和实心按钮各用独立色阶。 */
+html[data-theme="dark"] {
+    --sb-bg: #0e1420;
+    --sb-bg-soft: #192333;
+    --sb-border: #354358;
+    --sb-border-soft: #27344a;
+    --sb-text: #f1f5ff;
+    --sb-text-soft: #c9d5e8;
+    --sb-text-muted: #abbdd5;
+    --sb-hover: #202e44;
+    --sb-active-bg: #243957;
+    --sb-accent: #96beff;
+    --sb-accent-strong: #b5d3ff;
+    --sb-on-accent: #0a203d;
+    --sb-input-bg: #192334;
+    --sb-panel-bg: #202d42;
+    --sb-panel-shadow: #00000066;
+    --sb-badge-muted-bg: #35435b;
+    --sb-danger: #ffb9a3;
+    --sb-warn-bg: #3a2a12;
+    --sb-warn-border: #8a6128;
+    --sb-warn-text: #ffd694;
+    --sb-ok-bg: #16301f;
+    --sb-ok-border: #3d6b4c;
+    --sb-ok-text: #a3e7ba;
+    --sb-scroll-thumb: #40516a;
+    --sb-scroll-thumb-hover: #627893;
+    --sb-scrim: #030916ae;
+
+    --color-bg: #141c29;
+    --color-surface: #1d2839;
+    --color-surface-alt: #26354b;
+    --color-border: #3a4b63;
+    --color-border-strong: #607590;
+    --color-primary: #3266bb;
+    --color-primary-dark: #18345a;
+    --color-primary-light: #396eca;
+    --color-accent: #94c6ff;
+    --color-accent-soft: #253e5f;
+    --color-text: #ecf1fb;
+    --color-text-muted: #b9c9de;
+    --color-text-inverse: #ffffff;
+    --color-heading: #c1dcff;
+    --color-title: #f4f7ff;
+    --color-success: #8ce1bb;
+    --color-warning: #ffd18b;
+    --color-danger: #ffa9b3;
+    --color-info: #a7ccff;
+    --status-success-bg: #133831;
+    --status-warning-bg: #40311d;
+    --status-danger-bg: #442532;
+    --status-info-bg: #213955;
+    --status-neutral-bg: #273447;
+    --shadow-sm: 0 1px 3px #02081533;
+    --shadow-md: 0 6px 20px #02081555;
+    --sra-on-dark: #edf4ff;
+    --sra-table-stripe: #1a2434;
+    --sra-code-bg: #111927;
+    --sra-code-text: #d9e8fe;
+}
+
+/* 绿色护眼使用低饱和度的纸张底色，保留原文图片和 PDF 的颜色。 */
+html[data-theme="green"] {
+    --sb-bg: #dcece1;
+    --sb-bg-soft: #d2e5d8;
+    --sb-border: #b0cdbb;
+    --sb-border-soft: #bfd9ca;
+    --sb-text: #18382e;
+    --sb-text-soft: #33584b;
+    --sb-text-muted: #446454;
+    --sb-hover: #cfe4d6;
+    --sb-active-bg: #bddbca;
+    --sb-accent: #24664f;
+    --sb-accent-strong: #144c39;
+    --sb-on-accent: #fff;
+    --sb-input-bg: #edf7ee;
+    --sb-panel-bg: #f3faf4;
+    --sb-panel-shadow: #13392829;
+    --sb-badge-muted-bg: #c2daca;
+    --sb-scroll-thumb: #a0bcac;
+    --sb-scroll-thumb-hover: #759a88;
+    --sb-scrim: #102d2366;
+    --color-bg: #eaf4e9;
+    --color-surface: #f5fbf2;
+    --color-surface-alt: #e1f0e3;
+    --color-border: #c0d7c6;
+    --color-border-strong: #8eaf9e;
+    --color-primary: #236249;
+    --color-primary-dark: #163e31;
+    --color-primary-light: #2e7057;
+    --color-accent: #22684e;
+    --color-accent-soft: #d6ecdf;
+    --color-text: #1c352c;
+    --color-text-muted: #465f53;
+    --color-heading: #174f3a;
+    --color-warning: #845400;
+    --color-info: #235f65;
+    --status-info-bg: #deeee9;
+    --status-neutral-bg: #e3efe6;
+    --shadow-sm: 0 2px 4px #153b2808;
+    --shadow-md: 0 5px 18px #153b2815;
+}
+html[data-theme="classic"] {
+    /* ---- 侧栏：原版深蓝 ---- */
+    --sb-bg: #122a40;            /* = --color-primary-dark */
+    --sb-bg-soft: #1b3854;
+    --sb-border: #1c3d5a;        /* = --color-primary */
+    --sb-border-soft: #ffffff21; /* 原版用的是半透明白，保留这个手法 */
+    --sb-text: #ffffff;
+    --sb-text-soft: #d0dce6;
+    --sb-text-muted: #b6c6d4;    /* 对 #122a40 约 7.4:1，过 AA */
+    --sb-hover: #ffffff0f;
+    --sb-active-bg: #ffffff1a;
+    --sb-accent: #2e7d96;        /* 原版 nav-item.active 左边条用 --color-accent */
+    --sb-accent-strong: #3d94ad;
+    --sb-on-accent: #ffffff;
+
+    /* 侧栏内部的小面板：原版搜索框是半透明白底，不是实白 */
+    --sb-input-bg: #ffffff0b;
+    --sb-panel-bg: #1b3854;
+    --sb-panel-shadow: #00000059;
+    --sb-badge-muted-bg: #ffffff2e;
+    --sb-danger: #ffdfb8;
+
+    --sb-warn-bg: #3a2a12;
+    --sb-warn-border: #8a6128;
+    --sb-warn-text: #f2c98a;
+    --sb-ok-bg: #16301f;
+    --sb-ok-border: #6fae8a;
+    --sb-ok-text: #a8d9bf;
+
+    --sb-scroll-thumb: #2a4a66;
+    --sb-scroll-thumb-hover: #3a5f80;
+    --sb-scrim: #0b1825aa;
+
+    /* ---- 整页：原版的冷白 ---- */
+    --color-bg: #f5f7fa;
+    --color-heading: #1c3d5a;
+}
+
+/* nav-new 在原版是 #244961（比侧栏底略亮的蓝），不是强调色。
+   深蓝主题下要还原这个细节，否则「新研究」按钮会变成青绿色，
+   和原版观感差很远。这条规则只在经典主题下生效。 */
+html[data-theme="classic"] .nav-new {
+    background: #244961;
+    color: #ffffff;
+    border-color: #5b7285;
+}
+
+html[data-theme="classic"] .nav-new:hover {
+    background: #2c5670;
+    border-color: #6d879c;
+}
+
+/* 原版 nav-item 选中态是半透明白 + 左侧强调色条 */
+html[data-theme="classic"] .nav-item.active {
+    background: rgba(255, 255, 255, 0.10);
+    border-left-color: var(--color-accent);
+    color: #ffffff;
+}
+
+html[data-theme="classic"] .nav-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+}
+
+/* 原版科研点徽标是浅字配深底，不像浅色主题那样需要深字配浅底 */
+html[data-theme="classic"] #credit-badge,
+html[data-theme="classic"] #credit-manage {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: #ffffff26;
+    color: #c6d5e5;
+}
+
+html[data-theme="classic"] #credit-badge:hover,
+html[data-theme="classic"] #credit-manage:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+html[data-theme="classic"] .sidebar-subtitle {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+html[data-theme="classic"] .nav-section,
+html[data-theme="classic"] .ch-side-heading {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+/* ================= 设置面板里的「外观」切换器 ================= */
+
+.theme-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+}
+.theme-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 11px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: 600 13px var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+}
+.theme-option:hover { border-color: var(--color-border-strong); background: var(--color-surface-alt); }
+.theme-option:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.theme-option[aria-checked="true"] {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 1px var(--color-accent);
+    background: var(--color-accent-soft);
+}
+.theme-option-check {
+    margin-left: auto;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    color: var(--color-surface);
+    background: var(--color-accent);
+    text-align: center;
+    font-size: 12px;
+    line-height: 17px;
+    visibility: hidden;
+}
+.theme-option[aria-checked="true"] .theme-option-check { visibility: visible; }
+
+/* 小窗预览按每套外观的侧栏、页面和强调色绘制。 */
+.theme-swatch {
+    width: 40px;
+    height: 30px;
+    flex: none;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px #53698940;
+    background:
+        linear-gradient(var(--sample-ink) 0 0) 16px 8px / 16px 3px no-repeat,
+        linear-gradient(var(--sample-ink) 0 0) 16px 15px / 10px 2px no-repeat,
+        linear-gradient(to right, var(--sample-nav) 29%, var(--sample-bg) 29%);
+}
+.theme-swatch-warm { --sample-nav: #e4d4bd; --sample-bg: #faf6eb; --sample-ink: #936f44; }
+.theme-swatch-white { --sample-nav: #e3eaf2; --sample-bg: #fff; --sample-ink: #496279; }
+.theme-swatch-classic { --sample-nav: #122a40; --sample-bg: #f5f7fa; --sample-ink: #456684; }
+.theme-swatch-dark { --sample-nav: #0e1420; --sample-bg: #28354a; --sample-ink: #accfff; }
+.theme-swatch-green { --sample-nav: #b5d8c2; --sample-bg: #eaf5e9; --sample-ink: #307453; }
+.theme-swatch-system {
+    background:
+        linear-gradient(115deg, #364860 50%, #ccd8f4 50%) center 9px / 24px 3px no-repeat,
+        linear-gradient(115deg, #f6f9ff 50%, #182235 50%);
+}
+@media (max-width: 390px) {
+    .theme-option { padding: 11px 8px; gap: 6px; }
+}
+@media (max-width: 340px) {
+    .theme-options { grid-template-columns: 1fr; }
+}
+
+/* ================= 设置面板：账号区 ================= */
+
+.settings-account {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 13px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface-alt);
+}
+
+/* 头像占位：用邮箱首字母。刻意不做彩色渐变块——
+   这一格的信息价值在读「这是哪个账号」，装饰太强反而抢视线。
+   直接在大写：不靠 text-transform 是因为那只是视觉变换，
+   屏幕阅读器和 textContent 读到的仍是小写，两边不一致很容易在测试
+   和无障碍工具里表现成「显示的和读到的不是一回事」。 */
+.settings-account-avatar {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--color-primary);
+    color: var(--color-text-inverse);
+    font-size: 14px;
+    font-weight: 650;
+    user-select: none;
+}
+
+.settings-account-info {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.settings-account-info strong {
+    font-size: 13px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settings-account-info small {
+    font-size: 11.5px;
+    color: var(--color-text-muted);
+}
+
+/* 管理员标记：小、克制，只用来解释「为什么我能进后台」 */
+.settings-account-tag {
+    flex: 0 0 auto;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    background: var(--color-accent-soft);
+    color: var(--color-heading);
+}
+
+.settings-account-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.settings-action {
+    flex: 1;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 8px;
+    background: var(--color-surface);
+    color: var(--color-heading);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+
+.settings-action:hover {
+    background: var(--color-surface-alt);
+    border-color: var(--color-accent);
+}
+
+.settings-action:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+/* 退出登录是破坏性操作，视觉上压低一档：不做红底（太吵），
+   只让它在静止状态比主操作弱，hover 时才显出危险色。 */
+.settings-action-quiet {
+    flex: 0 0 auto;
+    color: var(--color-text-muted);
+    border-color: var(--color-border);
+}
+
+.settings-action-quiet:hover {
+    color: var(--color-danger);
+    border-color: var(--color-danger);
+    background: var(--status-danger-bg);
+}
+
+/* ===== 已添加的其它账号 =====
+ * 每行：头像 + 邮箱 + 「切到这个账号」的提示 + 一个移除叉。
+ * 整行是按钮（点哪儿都行），叉是行内另一个按钮，用 stopPropagation 隔开。 */
+.settings-accounts-list {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.settings-account-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .12s ease, background .12s ease;
+}
+
+.settings-account-row:hover {
+    border-color: var(--color-accent);
+    background: var(--color-surface-alt);
+}
+
+.settings-account-row:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.settings-account-row-avatar {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--color-border);
+    color: var(--color-text-muted);
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.settings-account-row-email {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.settings-account-row-hint {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--color-text-muted);
+}
+
+/* 移除按钮：静止时几乎看不见，hover 行时才显形——它不该和
+ * 「切过去」这个主动作抢注意力，误点一下会丢掉一个账号的快捷入口。 */
+.settings-account-row-remove {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--color-text-muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .12s ease, color .12s ease;
+}
+
+.settings-account-row:hover .settings-account-row-remove,
+.settings-account-row-remove:focus-visible {
+    opacity: 1;
+}
+
+.settings-account-row-remove:hover {
+    color: var(--color-danger);
+}
+
+/* ===== 内联添加账号表单 ===== */
+.settings-add-form {
+    display: grid;
+    gap: 7px;
+    margin-top: 9px;
+    padding: 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 9px;
+    background: var(--color-surface-alt);
+}
+
+.settings-add-form input {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 7px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 12.5px;
+}
+
+.settings-add-form input:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -1px;
+}
+
+.settings-add-actions {
+    display: flex;
+    gap: 8px;
+}
+
+/* 「还没有账号？立即注册」——放在表单最底部，做成一行文字加一个下划线链接。
+ * 不做成第二个按钮：它是兜底路径（大部分人有账号），做成按钮会和
+ * 「添加并切换」抢注意力，让人误以为要选一个。
+ * 上边距略大一点，和提交按钮那行拉开层级。 */
+.settings-add-switch {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 2px 0 0;
+    padding-top: 8px;
+    border-top: 1px dashed var(--color-border);
+    color: var(--color-text-muted);
+    font-size: 11.5px;
+}
+
+.settings-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-accent);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.settings-link:hover { text-decoration-thickness: 2px; }
+
+.settings-link:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+/* ===== 注册新账号弹窗 =====
+ *
+ * 这是**独立于设置抽屉的顶层浮层**。为什么不用抽屉内联表单：
+ * 注册要「邮箱 + 验证码 + 密码 + 确认密码」四行，验证码那行还得摆一个
+ * 「获取验证码」按钮，抽屉三百多像素宽根本塞不下。
+ *
+ * z-index 必须比设置抽屉（style.css 里 .credit-drawer 是 900）高：
+ * 弹窗是从抽屉里点开的，值低于 900 会被抽屉整个盖住——看起来像
+ * 「点了没反应」，实际是弹窗被压在下面。
+ */
+.register-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: 960;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    box-sizing: border-box;
+    overflow: auto;
+}
+
+.register-dialog[hidden] { display: none !important; }
+
+.register-dialog-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 30, 50, .42);
+    /* 遮罩不要太黑：弹窗卡片本身是白的，全黑会把下面那层抽屉压成
+     * 一块脏灰，用户分不清自己是处在哪一层。 */
+    backdrop-filter: blur(1.5px);
+}
+
+.register-dialog-card {
+    position: relative;
+    width: min(100%, 420px);
+    max-height: calc(100dvh - 48px);
+    overflow: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    /* 和 #credit-drawer-body 用同一档阴影，浮层之间的高度层级才一致 */
+    box-shadow: 0 18px 48px rgba(15, 30, 50, .18), 0 2px 6px rgba(15, 30, 50, .06);
+    gap: 14px;
+}
+
+/* 卡片宽度窄了，原本登录页那 40px 的内边距会把输入框压得太短 */
+.register-dialog-card { padding: 30px 30px 26px; }
+
+.register-dialog-head { position: relative; padding-right: 30px; }
+.register-dialog-head h1 { font-size: 21px; }
+
+.register-dialog-close {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+}
+
+.register-dialog-close:hover {
+    background: var(--color-surface-alt);
+    color: var(--color-heading);
+}
+
+.register-dialog-close:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+
+/* 「注册成功会切过去」这句是说明性的，不参与校验，所以压小一点、
+ * 和上面的密码规则拉开区别——两条同样大小的灰字会让人以为都要读。 */
+.register-dialog-note {
+    margin-top: -6px;
+    padding-top: 9px;
+    border-top: 1px dashed var(--color-border);
+    font-size: 11.5px;
+}
+
+.register-dialog .account-message { margin-top: 2px; }
+
+/* ===== 本机验证码展示区（accounts 模式） =====
+ *
+ * 只在没有邮件通道的环境出现：码必须显示出来，否则用户不知道要填什么。
+ * 线上（cloud）保持隐藏——那里码只走邮箱，不该把凭据摆在屏幕上。
+ *
+ * 用等宽字体 + 字距拉开：6 位数字在普通字体里容易把 0/O、1/l 看混，
+ * 而这一串是要照抄的，认错一个字符的代价是整轮重来。
+ */
+.register-inline-code {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px dashed var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface-alt);
+}
+
+.register-inline-code[hidden] { display: none !important; }
+
+.register-inline-label {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+}
+
+.register-inline-value {
+    flex: 1;
+    min-width: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: .22em;
+    color: var(--color-heading);
+    /* 用户要选中复制，允许鼠标框选 */
+    user-select: all;
+}
+
+.register-inline-fill {
+    flex: none;
+    padding: 4px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-size: 12px;
+    cursor: pointer;
+    transition: background .12s ease, border-color .12s ease;
+}
+
+.register-inline-fill:hover {
+    background: var(--color-surface-alt);
+    border-color: var(--color-accent);
+}
+
+.register-inline-fill:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+    .register-dialog { padding: 14px; place-items: start center; }
+    .register-dialog-card {
+        padding: 24px 20px 22px;
+        max-height: calc(100dvh - 28px);
+        margin-top: 10px;
+    }
+    .register-dialog-head h1 { font-size: 19px; }
+    /* 手机上三个元素挤在一行会把码压到只剩两三位，改成上下两行 */
+    .register-inline-code { flex-wrap: wrap; }
+    .register-inline-value { width: 100%; }
+}
+
+html:is([data-theme="green"], [data-theme="dark"]) .ch-openers button {
+    background: var(--color-surface);
+    border-color: var(--color-border);
+    color: var(--color-text);
+    font-weight: 600;
+}
+html:is([data-theme="green"], [data-theme="dark"]) .ch-openers button:is(:hover,:focus-visible) {
+    background: var(--color-surface-alt);
+    border-color: var(--color-accent);
+}
+html:is([data-theme="green"], [data-theme="dark"]) .ch-openers span {
+    font-size: 12px;
+    font-weight: 400;
+}
+html:is([data-theme="green"], [data-theme="dark"]) :is(.ds-evidence, .ds-detail, .ce-report) {
+    --ink: var(--color-text);
+    --soft: var(--color-text-muted);
+    --line: var(--color-border);
+    --sea: var(--color-accent);
+}
+html[data-theme="green"] :is(input, textarea)::placeholder {
+    color: var(--color-text-muted);
+    opacity: 1;
+}
+html[data-theme="green"] :is(.ch-message-user, .ch-question-selection, .ch-figure-task,
+    .ch-task-card, .ch-reply-option:hover:not(:disabled)) {
+    background: var(--color-surface-alt);
+    border-color: var(--color-border);
+}
+
+/* 固定在侧栏底部，项目和聊天记录在上方独立滚动。 */
+.sidebar .sidebar-footer {
+    padding: 9px 12px;
+    padding-bottom: max(9px, env(safe-area-inset-bottom));
+    margin-top: auto;
+    gap: 6px;
+}
+
+.sidebar-footer #settings-entry,
+.sidebar-footer #ch-sidebar-help {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+    gap: 9px;
+    padding: 0 11px;
+    font: 500 13px var(--font-sans);
+    color: var(--sb-text-soft);
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+}
+.sidebar-footer #settings-entry {
+    color: var(--sb-text);
+    font-weight: 600;
+    font-size: 14px;
+}
+.sidebar-footer button:is(#settings-entry, #ch-sidebar-help):hover {
+    background: var(--sb-hover);
+    color: var(--sb-text);
+}
+.sidebar-footer button:focus-visible {
+    outline: 2px solid var(--sb-accent);
+    outline-offset: 1px;
+}
+#credit-panel:not(:has(button:not([hidden]))) { display: none; }
+@media (max-width: 900px) {
+    .sidebar-footer #settings-entry, .sidebar-footer #ch-sidebar-help { min-height: 44px; }
+}

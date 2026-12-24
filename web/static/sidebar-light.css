@@ -1,0 +1,409 @@
+/* 侧栏配色层 —— 覆盖 style.css / conversation-home.css / ui-experience.css
+ * 里散落的深蓝硬编码。
+ *
+ * 为什么不直接改那三个文件：侧栏颜色在它们里横跨 40 多处（rgba 白字、
+ * #244961 按钮、#ffffff1c 分隔线、带 !important 的 #9dafc0…），逐条改既
+ * 容易漏、又把既有布局规则和配色搅在一起。这里只做「颜色覆盖」——
+ * 特异性够、且在最后加载，布局一律沿用原文件，回滚只需删掉这个 link。
+ *
+ * 这个文件不含任何具体色值：--sb-* 由 theme.css 按当前主题提供。
+ * 于是「切主题」只是换一组变量，这里 40 多条规则一条都不用动。
+ * 加新主题请改 theme.css，不要往这里塞颜色。
+ */
+
+.sidebar {
+    background: var(--sb-bg);
+    color: var(--sb-text);
+    border-right: 1px solid var(--sb-border);
+}
+
+/* ---- 头部 ---- */
+
+.sidebar-header {
+    border-bottom: 1px solid var(--sb-border);
+}
+
+.sidebar-title {
+    color: var(--sb-text);
+}
+
+.sidebar-subtitle {
+    color: var(--sb-text-muted);
+}
+
+.ch-sidebar-toggle {
+    color: var(--sb-text-soft);
+}
+
+.ch-sidebar-toggle:hover {
+    color: var(--sb-accent-strong);
+}
+
+/* ---- 账号 / 科研点 / 管理入口 ---- */
+
+#account-controls {
+    color: var(--sb-text-soft);
+}
+
+#account-logout {
+    border-color: var(--sb-border);
+    color: var(--sb-text-soft);
+    background: transparent;
+}
+
+#account-logout:hover {
+    background: var(--sb-hover);
+    border-color: var(--sb-accent);
+    color: var(--sb-accent-strong);
+}
+
+#credit-badge,
+#credit-manage {
+    background: var(--sb-bg-soft);
+    border-color: var(--sb-border);
+    color: var(--sb-text-soft);
+}
+
+#credit-badge:hover,
+#credit-manage:hover {
+    background: var(--sb-hover);
+    border-color: var(--sb-accent);
+    color: var(--sb-accent-strong);
+}
+
+/* 低余额 / 自带密钥这两种状态原本靠浅色字配深底区分，
+ * 换成浅底后必须换成深一档的字色，否则直接糊在背景里。
+ * 具体色值随主题走（白色主题下是冷调的黄/绿，米白下是暖调的）。 */
+#credit-badge.is-low {
+    border-color: var(--sb-warn-border);
+    color: var(--sb-warn-text);
+    background: var(--sb-warn-bg);
+}
+
+#credit-badge.is-own {
+    border-color: var(--sb-ok-border);
+    color: var(--sb-ok-text);
+    background: var(--sb-ok-bg);
+}
+
+.admin-entry {
+    border-color: var(--sb-border);
+    color: var(--sb-text-soft);
+}
+
+.admin-entry:hover {
+    background: var(--sb-hover);
+    color: var(--sb-accent-strong);
+    border-color: var(--sb-accent);
+}
+
+/* ---- 主导航 ---- */
+
+.nav-new {
+    background: var(--sb-accent);
+    color: var(--sb-on-accent);
+    border: 1px solid var(--sb-accent-strong);
+}
+
+.nav-new:hover {
+    background: var(--sb-accent-strong);
+    border-color: var(--sb-accent-strong);
+}
+
+.nav-section {
+    color: var(--sb-text-muted);
+}
+
+.nav-item {
+    color: var(--sb-text-soft);
+    border-left-color: transparent;
+}
+
+.nav-item:hover {
+    background: var(--sb-hover);
+    color: var(--sb-text);
+}
+
+.nav-item.active {
+    background: var(--sb-active-bg);
+    border-left-color: var(--sb-accent);
+    color: var(--sb-accent-strong);
+}
+
+.nav-item .nav-badge {
+    background: var(--sb-accent);
+    color: var(--sb-on-accent);
+}
+
+.nav-item .nav-badge.muted {
+    background: var(--sb-badge-muted-bg);
+    color: var(--sb-text-soft);
+}
+
+.nav-more > summary {
+    color: var(--sb-text-soft);
+}
+
+.nav-more > summary:hover {
+    color: var(--sb-text);
+}
+
+.sidebar-footer {
+    border-top: 1px solid var(--sb-border);
+    color: var(--sb-text-muted);
+}
+
+/* ---- 当前项目 ---- */
+
+.ch-current-project {
+    color: var(--sb-text-soft);
+}
+
+.ch-current-project:disabled {
+    color: var(--sb-text-muted);
+}
+
+/* ---- 历史滚动区 / 项目列表 ---- */
+
+.ch-history-scroll {
+    border-top: 1px solid var(--sb-border-soft);
+}
+
+.ch-project-nav {
+    border-top-color: var(--sb-border-soft);
+    border-bottom-color: var(--sb-border-soft);
+}
+
+.ch-project-nav + .ch-project-nav {
+    border-top: 1px solid var(--sb-border-soft);
+}
+
+.ch-side-heading {
+    color: var(--sb-text-muted);
+}
+
+.ch-project-link,
+.ch-conversation-link,
+.ch-side-link,
+.ch-side-rename {
+    color: var(--sb-text-soft);
+}
+
+.ch-project-link:hover,
+.ch-conversation-link:hover {
+    background: var(--sb-hover);
+    color: var(--sb-text);
+}
+
+/* 选中态要在 hover 之后仍成立，所以单独声明，不用逗号缩并 */
+.ch-project-link.selected,
+.ch-conversation-link.selected {
+    background: var(--sb-active-bg);
+    color: var(--sb-accent-strong);
+    border-left: 2px solid var(--sb-accent);
+}
+
+.ch-project-link.selected:hover,
+.ch-conversation-link.selected:hover {
+    background: var(--sb-active-bg);
+    color: var(--sb-accent-strong);
+}
+
+/* 原文件这两处带 !important，覆盖时必须同样加 */
+.ch-project-context,
+.ch-history-scroll .ch-project-context {
+    color: var(--sb-text-muted) !important;
+}
+
+.ch-history-scroll .ch-conversation-row {
+    border-left-color: var(--sb-border-soft);
+}
+
+.ch-conversation-row {
+    border-left-color: var(--sb-border-soft);
+}
+
+.ch-conversation-row small {
+    color: var(--sb-text-muted);
+}
+
+.ch-project-time {
+    color: var(--sb-text-muted);
+}
+
+.ch-project-conversations .ch-conversation-link,
+.ch-project-conversations .ch-side-rename {
+    color: var(--sb-text-soft);
+}
+
+.ch-side-caption,
+.ch-side-empty {
+    color: var(--sb-text-muted);
+}
+
+/* 错误提示原本是浅橙（深底专用），浅底上需要换成可读的深橙 */
+.ch-side-error {
+    color: var(--sb-danger);
+}
+
+/* ---- 搜索框 ---- */
+
+#ch-project-search,
+#ch-conversation-search {
+    background: var(--sb-input-bg);
+    border: 1px solid var(--sb-border);
+    color: var(--sb-text);
+}
+
+#ch-project-search::placeholder,
+#ch-conversation-search::placeholder {
+    color: var(--sb-text-muted);
+}
+
+#ch-project-search:focus,
+#ch-conversation-search:focus {
+    outline: none;
+    border-color: var(--sb-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--sb-accent) 14%, transparent);
+}
+
+/* ---- 行内重命名弹层 ---- */
+
+.ch-row-popup {
+    background: var(--sb-panel-bg);
+    border: 1px solid var(--sb-border);
+    color: var(--sb-text);
+    box-shadow: 0 8px 24px var(--sb-panel-shadow);
+}
+
+.ch-row-popup .ch-side-rename {
+    color: var(--sb-text-soft);
+}
+
+.ch-row-menu > summary {
+    color: var(--sb-text-muted);
+}
+
+.ch-row-menu .ch-side-rename {
+    background: var(--sb-panel-bg);
+    border: 1px solid var(--sb-border);
+    color: var(--sb-text);
+    box-shadow: 0 6px 18px var(--sb-panel-shadow);
+}
+
+/* ---- 灵感记录小组件（默认被 ui-experience.css 隐藏，保留样式一致性） ---- */
+
+.sidebar-notes {
+    border-top: 1px solid var(--sb-border);
+    background: var(--sb-bg-soft);
+}
+
+.sidebar-notes-title {
+    color: var(--sb-text);
+}
+
+.sidebar-notes-link {
+    color: var(--sb-accent);
+}
+
+.sidebar-notes-link:hover {
+    color: var(--sb-accent-strong);
+}
+
+.sidebar-notes-input {
+    border: 1px solid var(--sb-border);
+    background: var(--sb-input-bg);
+    color: var(--sb-text);
+}
+
+.sidebar-notes-input::placeholder {
+    color: var(--sb-text-muted);
+}
+
+.sidebar-notes-input:focus {
+    border-color: var(--sb-accent);
+    background: var(--sb-input-bg);
+}
+
+.sidebar-notes-btn {
+    background: var(--sb-accent);
+    border-color: var(--sb-accent);
+    color: var(--sb-on-accent);
+}
+
+.sidebar-notes-btn:hover {
+    background: var(--sb-accent-strong);
+    border-color: var(--sb-accent-strong);
+}
+
+.sidebar-note-item {
+    background: var(--sb-panel-bg);
+    border-left: 2px solid var(--sb-accent);
+}
+
+.sidebar-note-text {
+    color: var(--sb-text);
+}
+
+.sidebar-note-time {
+    color: var(--sb-text-muted);
+}
+
+.sidebar-notes-empty {
+    color: var(--sb-text-muted);
+}
+
+/* ---- 手机端抽屉 ---- */
+
+@media (max-width: 900px) {
+    /* 原文件用深蓝投影，浅色侧栏配深投影会很脏，改成中性投影 */
+    .ch-nav-open .sidebar {
+        background: var(--sb-bg);
+        box-shadow: 8px 0 30px var(--sb-scrim);
+    }
+}
+
+/* 手机端抽屉打开时的遮罩：侧栏和右侧内容都是浅色，浮层关系不明显，
+ * 加一层压暗后面的内容。pointer-events:none——点遮罩关抽屉的行为
+ * 原文件没实现，这里不引入新的交互，只补视觉层级。 */
+@media (max-width: 900px) {
+    body.ch-nav-open::before {
+        content: "";
+        position: fixed;
+        inset: 42px 0 0 0;
+        background: var(--sb-scrim);
+        z-index: 63;
+        pointer-events: none;
+    }
+}
+
+/* 侧栏滚动条：深色主题下是细灰条，浅色底上要换成对应色系的灰 */
+.sidebar {
+    scrollbar-color: var(--sb-scroll-thumb) transparent;
+}
+
+.sidebar ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.sidebar ::-webkit-scrollbar-thumb {
+    background: var(--sb-scroll-thumb);
+    border-radius: 4px;
+}
+
+.sidebar ::-webkit-scrollbar-thumb:hover {
+    background: var(--sb-scroll-thumb-hover);
+}
+
+.sidebar ::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+/* ---- 键盘焦点：原文件是亮蓝，在米白上对比够了，但换暖棕更统一 ---- */
+
+.sidebar :focus-visible,
+.sidebar summary:focus-visible {
+    outline: 2px solid var(--sb-accent);
+    outline-offset: 2px;
+}

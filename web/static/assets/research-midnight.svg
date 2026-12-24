@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Traily 研迹</title>
+  <defs>
+    <linearGradient id="ice" gradientUnits="userSpaceOnUse" x1="9" y1="43" x2="49" y2="11">
+      <stop stop-color="#5384ff"/>
+      <stop offset=".58" stop-color="#8ed1ff"/>
+      <stop offset="1" stop-color="#f4fcff"/>
+    </linearGradient>
+    <linearGradient id="cobalt" gradientUnits="userSpaceOnUse" x1="14" y1="54" x2="53" y2="13">
+      <stop stop-color="#303bff"/>
+      <stop offset=".53" stop-color="#466dff"/>
+      <stop offset="1" stop-color="#7bdaff"/>
+    </linearGradient>
+    <linearGradient id="violet" gradientUnits="userSpaceOnUse" x1="24" y1="55" x2="56" y2="29">
+      <stop stop-color="#4c3cfc"/>
+      <stop offset=".62" stop-color="#986bff"/>
+      <stop offset="1" stop-color="#f7d8ff"/>
+    </linearGradient>
+  </defs>
+  <rect x=".4" y=".4" width="63.2" height="63.2" rx="15" stroke="#21222b" stroke-width=".8" fill="#050509"/>
+  <path fill="url(#ice)" d="M8 43C27 37 30 9 51 10C37 22 36 41 8 43Z"/>
+  <path fill="url(#cobalt)" d="M10 50C39 41 41 27 54 15C53 35 37 52 10 50Z"/>
+  <path fill="url(#violet)" d="M24 55Q47 50 56 29Q56 53 24 55Z"/>
+  <path fill="#f4faff" d="M19 9C20.5 16.5 22 18 30 20C22 22 20.5 23.5 19 31C17.5 23.5 16 22 8 20C16 18 17.5 16.5 19 9Z"/>
+</svg>

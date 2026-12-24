@@ -67,7 +67,7 @@ class ProjectPaths:
 class LLMConfig:
     """LLM 适配层配置。具体 provider 凭据从环境变量读取。
 
-    MiniMax / MiMo / DeepSeek 均兼容 OpenAI 协议，复用 OpenAIProvider，
+    MiniMax / MiMo / DeepSeek / SiliconFlow 均兼容 OpenAI 协议，复用 OpenAIProvider，
     通过不同的 base_url + api_key 区分。
     """
 
@@ -90,6 +90,57 @@ class LLMConfig:
     deepseek_api_key_env: str = "DEEPSEEK_API_KEY"
     deepseek_base_url_env: str = "DEEPSEEK_BASE_URL"
     deepseek_base_url_default: str = "https://api.deepseek.com/v1"
+
+    # 讯飞 Spark-X2-Flash（OpenAI 兼容 HTTP 接口）
+    spark_api_key_env: str = "SPARK_API_KEY"
+    spark_base_url_env: str = "SPARK_BASE_URL"
+    spark_base_url_default: str = "https://spark-api-open.xf-yun.com/agent/v1/"
+
+    # 硅基流动 SiliconFlow（OpenAI 兼容接口）
+    siliconflow_api_key_env: str = "SILICONFLOW_API_KEY"
+    siliconflow_base_url_env: str = "SILICONFLOW_BASE_URL"
+    siliconflow_base_url_default: str = "https://api.siliconflow.cn/v1"
+
+    # TokenDance 聚合网关（OpenAI 兼容接口）
+    # 站点共享一把服务端 key，用户消耗的是「科研点」；用户也可以自带 key
+    # （服务端加密保存），自带 key 优先于共享 key，费用从用户自己账户扣。
+    tokendance_api_key_env: str = "TOKENDANCE_API_KEY"
+    tokendance_base_url_env: str = "TOKENDANCE_BASE_URL"
+    tokendance_base_url_default: str = "https://tokendance.space/gateway/v1"
+    # 开放平台 API（余额 / 密钥限额 / 用量对账 / 充值会话），与网关同一把 key
+    tokendance_portal_base: str = "https://tokendance.space/portal/api/v1"
+    # OAuth 式授权页：用户在那边确认后回调带回 code，用它换一把新 key
+    tokendance_auth_url: str = "https://tokendance.space/auth"
+    # 应用归因地址，随 X-App-URL 发给网关，用于后台区分流量来源。
+    # 留空就不发这个头。
+    tokendance_app_url_env: str = "TOKENDANCE_APP_URL"
+    # 主模型全线失败时是否让网关自动切备选模型。
+    # 默认开启：多一层兜底，用户少看到一次"服务不可用"。
+    tokendance_fallbacks: bool = True
+    # 供应商路由：控制网关在多个上游供应商之间怎么选。
+    # 逗号分隔的供应商 slug。order 只影响优先级（找不到就往后找），
+    # only 是白名单（不在里面的一个都不用），ignore 是黑名单。
+    # 三者都留空就交给网关默认策略——本地开发不需要动它们，
+    # 只有定位「某家供应商超时拖慢整条链路」时才需要收紧。
+    tokendance_provider_order: str = ""
+    tokendance_provider_only: str = ""
+    tokendance_provider_ignore: str = ""
+    # 用户注册时发放的初始科研点。
+    #
+    # 定 20000（≈2 元）的依据是实测：走到「方案构建」（发现 → 调研 → 构思 →
+    # 设计，约 94 次模型调用、111 次预检）实际消耗 10984 点，最低门槛 11028 点。
+    # 留出接近一倍余量是必要的——调研阶段单独就要 6204 点（占 56%），一旦
+    # 结果不满意要重跑，额度只有 11000 的话第二次连调研都跑不起来。
+    # 20000 点走完还剩 9016 点，够完整重跑一次调研。
+    #
+    # 改这个数只影响此后的新注册用户：ensure_credits 是幂等的，
+    # 已有用户余额不重算，历史账本也不会被重新解释。
+    initial_credits: int = 20000
+
+    # 管理员邮箱（逗号分隔）。云端模式下本地账号库是空的，管理员标识只能靠
+    # 登录时按邮箱自动授予——否则线上第一个管理员永远没处点出来。
+    # 本地 accounts 模式也可以用，作用等价于跑一次 set_admin。
+    admin_emails: str = ""
 
     default_timeout_seconds: int = 120
     max_retries: int = 3
@@ -123,6 +174,13 @@ class GlobalConfig:
     def load(cls) -> "GlobalConfig":
         """从环境变量加载配置。"""
         cfg = cls()
+        if os.environ.get("SRA_DATA_ROOT"):
+            cfg.paths = ProjectPaths.from_root(os.environ["SRA_DATA_ROOT"])
+        if os.environ.get("SRA_PROJECTS_DIR"):
+            cfg.paths = ProjectPaths(
+                root=cfg.paths.root, core=cfg.paths.core, stages=cfg.paths.stages,
+                projects=Path(os.environ["SRA_PROJECTS_DIR"]).resolve(), tests=cfg.paths.tests,
+            )
         # 允许通过环境变量覆盖 tasks 配置路径
         env_tasks_path = os.environ.get("SRA_TASKS_CONFIG_PATH")
         if env_tasks_path:
@@ -130,6 +188,10 @@ class GlobalConfig:
         # dry_run 开关：默认 true，设 SRA_DRY_RUN=false 关闭
         env_dry_run = os.environ.get("SRA_DRY_RUN", "true").strip().lower()
         cfg.dry_run = env_dry_run not in ("false", "0", "no", "off")
+        # 管理员邮箱引导：云端部署时账号库是空的，只能靠这个把站点所有者标成管理员
+        env_admin_emails = os.environ.get("SRA_ADMIN_EMAILS")
+        if env_admin_emails:
+            cfg.llm.admin_emails = env_admin_emails.strip()
         return cfg
 
 

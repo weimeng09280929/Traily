@@ -1,0 +1,327 @@
+/* 语义标签及原先使用固定浅色的组件。所有规则按页面实际主题生效。 */
+
+/* ---- 证据等级 A~E（绿色系到紫色系，代表证据强度递减）---- */
+html[data-theme="dark"] .ev-badge-A {
+    background: #17301f;
+    color: #8fd6a8;
+    border-color: #2d5c3d;
+}
+
+html[data-theme="dark"] .ev-badge-B {
+    background: #182b21;
+    color: #8cc9a2;
+    border-color: #2c5140;
+}
+
+html[data-theme="dark"] .ev-badge-C {
+    background: #33280f;
+    color: #e6c078;
+    border-color: #5c4a1d;
+}
+
+html[data-theme="dark"] .ev-badge-D {
+    background: #17293a;
+    color: #93bedd;
+    border-color: #2c4a63;
+}
+
+html[data-theme="dark"] .ev-badge-E {
+    background: #2a1b33;
+    color: #cba0e8;
+    border-color: #4a3057;
+}
+
+/* ---- 材料分类 c0~c7：八种色相，保持区分度 ---- */
+html[data-theme="dark"] .mat-cat-c0 { background: #16273d; color: #8db8ee; border-color: #2a4568; }
+html[data-theme="dark"] .mat-cat-c1 { background: #16301f; color: #8fd6a8; border-color: #2d5c3d; }
+html[data-theme="dark"] .mat-cat-c2 { background: #33220f; color: #e8ad7c; border-color: #5c3d1d; }
+html[data-theme="dark"] .mat-cat-c3 { background: #2a1b3d; color: #c8a8ee; border-color: #483068; }
+html[data-theme="dark"] .mat-cat-c4 { background: #35141f; color: #ee9fb6; border-color: #5c2436; }
+html[data-theme="dark"] .mat-cat-c5 { background: #12301f; color: #7fd6a8; border-color: #275c3d; }
+html[data-theme="dark"] .mat-cat-c6 { background: #332a0f; color: #e6c470; border-color: #5c4d1d; }
+html[data-theme="dark"] .mat-cat-c7 { background: #12303a; color: #7fc8e0; border-color: #275c68; }
+
+/* ---- 材料关系标签 ---- */
+html[data-theme="dark"] .mat-rel-tag.mat-rel-system { background: #152c42; color: #8bbde8; }
+html[data-theme="dark"] .mat-rel-tag.mat-rel-property { background: #16301f; color: #8fd6a8; }
+html[data-theme="dark"] .mat-rel-tag.mat-rel-method { background: #33220f; color: #e8ad7c; }
+html[data-theme="dark"] .mat-rel-tag.mat-rel-paper { background: #2a1b33; color: #cba0e8; }
+html[data-theme="dark"] .mat-rel-tag.mat-rel-other { background: #22282e; color: #a8b4c0; }
+
+/* ---- 研究缺口标签 ---- */
+html[data-theme="dark"] .gap-tag-danger { background: #341a1a; color: #ee9c9c; border-color: #5c2c2c; }
+html[data-theme="dark"] .gap-tag-info { background: #17293a; color: #92c0e6; border-color: #2c4a63; }
+html[data-theme="dark"] .gap-tag-warning { background: #33280f; color: #e0bd7c; border-color: #5c4a1d; }
+html[data-theme="dark"] .gap-tag-neutral { background: #24292e; color: #b0b8c0; border-color: #3a4249; }
+
+/* ---- 风险 / 敏感度 ---- */
+html[data-theme="dark"] .risk-high,
+html[data-theme="dark"] .sens-high { background: #341a1a; color: #ee9c9c; }
+html[data-theme="dark"] .risk-medium,
+html[data-theme="dark"] .td-tag-warn { background: #33220f; color: #e8ad7c; }
+html[data-theme="dark"] .risk-low,
+html[data-theme="dark"] .td-tag-ok,
+html[data-theme="dark"] .route-adv,
+html[data-theme="dark"] .ppl-target { background: #16301f; color: #8fd6a8; }
+
+/* ---- 工作流步骤来源 ---- */
+html[data-theme="dark"] .wf-step-src.wf-src-ai { background: #2a1b33; color: #cba0e8; }
+
+/* ---- 对话页的浅色块 ---- */
+html[data-theme="dark"] .ch-question-selection,
+html[data-theme="dark"] .ch-figure-task {
+    background: #1a2833;
+}
+
+html[data-theme="dark"] .ch-error {
+    background: #33240f;
+    border-left-color: var(--color-warning);
+}
+
+html[data-theme="dark"] .ch-challenge-badge {
+    background: #1a2a3a;
+    color: #9cc3e0;
+}
+
+html[data-theme="dark"] .ch-reply-option {
+    background: #1b2530;
+    border-color: #33414f;
+}
+
+html[data-theme="dark"] .ch-reply-option:hover:not(:disabled) {
+    background: #22303c;
+    border-color: #48607a;
+}
+
+html[data-theme="dark"] .ch-task-card {
+    background: #1a2330;
+    border-color: #2e3a47;
+}
+
+html[data-theme="dark"] .ch-plan-review {
+    background: #1a2330;
+}
+
+/* PDF 预览区：这里原本是模拟纸张的白灰，暗色下压暗但保持「衬在下面」的层次 */
+html[data-theme="dark"] .ch-pdf-pages {
+    background: #0f1419;
+}
+
+html[data-theme="dark"] .ch-practice-table thead th,
+html[data-theme="dark"] .ch-practice-table tbody tr > th:first-child {
+    background: #232c36;
+}
+
+html[data-theme="dark"] :is(.ch-welcome h2, .ch-heading h1) {
+    color: var(--color-title);
+    font-weight: 600;
+}
+html[data-theme="dark"] .ch-home-flow { background: var(--color-surface); }
+html[data-theme="dark"] :is(.ch-settings > summary span, .ch-challenge-status, .ch-task-detail > summary,
+    .ch-search-scope label, .ch-reply-options > small, .ch-action-options > small, .ch-compose-key,
+    .breadcrumb-sep) { color: var(--color-text-muted); }
+html[data-theme="dark"] :is(.ch-warning, .ch-task-card .ch-warning, .ch-passage-error,
+    .research-document .document-math-error) { color: var(--color-warning); }
+html[data-theme="dark"] :is(.ds-detail a, .ce-report a, .ds-saved a, .ds-fold summary,
+    .ce-report summary, .ds-saved summary, .ds-grade .ch-text-button, .ds-actions .ch-text-button,
+    .ds-section .ch-text-button, .ds-detail .ch-text-button, .ch-practice-related > summary, .ds-comparison h5,
+    .account-card .account-link, .account-password-toggle, dialog a) { color: var(--color-accent); }
+html[data-theme="dark"] .ds-title[aria-expanded="false"]::after { color: var(--color-accent); }
+html[data-theme="dark"] :is(.model-row:hover, .account-send-code:hover, .research-document th,
+    .project-background-editor textarea[readonly]) { background: var(--color-surface-alt); }
+html[data-theme="dark"] .ch-message-user {
+    background: var(--color-accent-soft);
+    border-color: var(--color-border);
+}
+html[data-theme="dark"] .research-document a { color: var(--color-accent); }
+html[data-theme="dark"] .flow-step.failed { background: var(--status-danger-bg); }
+html[data-theme="dark"] :is(.human-alert-banner, .flow-step.done .flow-step-num,
+    .chain-step-icon.done, .chain-step-icon.failed, .sidebar-notes-btn:not(:hover),
+    .toast:not(#toast)) { color: var(--color-bg); }
+html[data-theme="dark"] .ui-flow-nav button[aria-current="step"] {
+    background: var(--color-accent-soft);
+    color: var(--color-heading);
+}
+
+/* ---- 方向与来源（direction-sources）---- */
+html[data-theme="dark"] .ds-role { background: #123028; color: #7fd0bc; }
+html[data-theme="dark"] .ds-added { background: #1a2a3a; color: #92bde0; }
+html[data-theme="dark"] .ds-grade { background: #1a222b; }
+html[data-theme="dark"] .ds-counts .ds-jump { background: #123028; border-color: #2a5c50; color: #7fd0bc; }
+html[data-theme="dark"] .ds-counts .ds-jump:hover,
+html[data-theme="dark"] .ds-counts .ds-jump:focus-visible { background: #1a3d33; }
+html[data-theme="dark"] .ds-evidence .ds-next { background: #1a222b; }
+html[data-theme="dark"] .ds-feedback:not(:empty) { background: #123028; color: #8fd6c0; }
+html[data-theme="dark"] .ds-feedback.ch-warning { background: #33240f; color: #e0bd8c; }
+html[data-theme="dark"] .ds-status,
+html[data-theme="dark"] .ds-pdf,
+html[data-theme="dark"] .ce-eligibility { background: #1a222b; }
+html[data-theme="dark"] .ds-differences { background: #33240f; border-left-color: #c38838; }
+/* mark 高亮：暗底上不能再用浅黄块，改成「文字本身变亮黄 + 极淡底色」 */
+html[data-theme="dark"] .ds-abstract mark {
+    background: #4a3d12;
+    color: #f0d68a;
+}
+html[data-theme="dark"] .ds-detail .ds-historical { background: #33280f; color: #e0c47c; }
+
+/* ---- 冲突判定 ---- */
+html[data-theme="dark"] .conflict-stance-tag.support,
+html[data-theme="dark"] .conflict-verdict-badge.verdict-support { background: #16301f; color: #8fd6a8; }
+html[data-theme="dark"] .conflict-stance-tag.refute,
+html[data-theme="dark"] .conflict-verdict-badge.verdict-refute { background: #341a1a; color: #ee9c9c; }
+html[data-theme="dark"] .conflict-verdict-badge.verdict-suspect { background: #33280f; color: #e6c078; }
+html[data-theme="dark"] .conflict-verdict-badge.verdict-unknown { background: #24292e; color: #b0b8c0; }
+
+/* ---- 研究引导（research-guide）---- */
+html[data-theme="dark"] .rg-avatar { background: #1e3a52; }
+html[data-theme="dark"] .rg-message.user { background: #1e2833; border-color: #2c3946; }
+
+/* ---- 通用组件：按钮 / 表格 / 表单 ---- */
+
+/* btn-secondary 原本写死 background:#fff，改成 var 之后这里只需要补字色 */
+html[data-theme="dark"] .btn-secondary {
+    color: var(--color-text);
+    border-color: var(--color-border-strong);
+}
+html[data-theme="dark"] .btn-secondary:hover { border-color: var(--color-accent); }
+
+/* 浅亮提示色用于文字，实心按钮单独使用能衬托白字的底色。 */
+html[data-theme="dark"] .btn-danger { --btn-fill: #a0354d; }
+html[data-theme="dark"] .btn-success { --btn-fill: #186447; }
+html[data-theme="dark"] .btn-accent { --btn-fill: #236686; }
+html[data-theme="dark"] .btn-warning { --btn-fill: #875107; }
+html[data-theme="dark"] :is(.btn-danger,.btn-success,.btn-accent,.btn-warning) {
+    background: var(--btn-fill);
+    border-color: var(--btn-fill);
+    color: white;
+}
+html[data-theme="dark"] :is(.btn-danger,.btn-success,.btn-accent,.btn-warning):enabled:hover {
+    background: color-mix(in srgb, var(--btn-fill) 88%, black);
+    border-color: var(--btn-fill);
+    opacity: 1;
+}
+
+html[data-theme="dark"] .admin-table th {
+    background: #1f2831;
+}
+
+html[data-theme="dark"] .admin-table tbody tr:hover {
+    background: #202932;
+}
+
+html[data-theme="dark"] .danger-zone button.danger {
+    background: #2a1518;
+    border-color: #5c3236;
+    color: #ee9c9c;
+}
+
+html[data-theme="dark"] .tag-admin { background: #16301f; border-color: #2d5c3d; color: #8fd6a8; }
+html[data-theme="dark"] .tag-disabled { background: #341a1a; border-color: #5c2c2c; color: #ee9c9c; }
+html[data-theme="dark"] .tag-normal { background: #232a31; border-color: #333c45; color: #a8b4c0; }
+
+/* ---- 徽标：badge-cas / badge-if / badge-s2 这些溯源标记 ---- */
+html[data-theme="dark"] .badge-cas-2,
+html[data-theme="dark"] .badge-cas-low,
+html[data-theme="dark"] .badge-if-low,
+html[data-theme="dark"] .badge-if-mid,
+html[data-theme="dark"] .badge-s2 {
+    background: #1e3a52;
+    color: #9cc3e0;
+    border-color: #2e4f6b;
+}
+
+/* ---- 来源标记 ---- */
+html[data-theme="dark"] .ev-src-arxiv,
+html[data-theme="dark"] .ev-src-manual,
+html[data-theme="dark"] .ev-src-s2,
+html[data-theme="dark"] .ev-src-sciverse {
+    background: #1e2833;
+    color: #a8b8c8;
+}
+
+/* ---- 计划变更 / 提案预览 ---- */
+html[data-theme="dark"] .ch-plan-change,
+html[data-theme="dark"] .ch-proposal-preview,
+html[data-theme="dark"] .ch-research-summary > div {
+    background: #1a2330;
+}
+
+/* ---- toast 提示 ---- */
+html[data-theme="dark"] #toast {
+    background: #2a3440;
+    color: var(--color-text);
+    border-color: #3a4654;
+}
+
+/* ---- 表单控件：暗色下 input / select / textarea 的默认底要压暗 ---- */
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+    background-color: var(--color-surface);
+    color: var(--color-text);
+}
+
+/* 占位符：暗底下默认的灰偏暗，几乎看不见 */
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+    color: #a9bdd7;
+    opacity: 1;
+}
+
+/* 禁用态：不再用浅灰底，改成「同色但更暗 + 更弱的字」 */
+html[data-theme="dark"] .account-card input:not([type="checkbox"]):disabled {
+    background: #1a1f26;
+    color: #6d7782;
+}
+
+/* ---- 选中文字的颜色：暗底下系统默认的蓝底白字还行，但和主题不搭 ---- */
+html[data-theme="dark"] ::selection {
+    background: #2f5f8a;
+    color: #ffffff;
+}
+
+/* ---- 滚动条：暗色下用深灰细条 ---- */
+html[data-theme="dark"] {
+    scrollbar-color: #39434e transparent;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-thumb {
+    background: #39434e;
+    border-radius: 5px;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+    background: #4a5663;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+/* ---- 阴影：暗色下黑投影几乎不可见，改用更亮的边框承担层级 ---- */
+html[data-theme="dark"] .credit-drawer-body {
+    box-shadow: -8px 0 32px #000000a6;
+    border-left: 1px solid var(--color-border);
+}
+
+
+/* ---- 代码块 / 等宽内容：暗色下要能和正文底分开 ---- */
+html[data-theme="dark"] pre,
+html[data-theme="dark"] code {
+    background: var(--sra-code-bg);
+    color: var(--sra-code-text);
+}
+
+/* 表格斑马纹：暗色下用「略亮一档」而不是「略暗一档」 */
+html[data-theme="dark"] .metric-table tbody tr:nth-child(even) {
+    background: var(--sra-table-stripe);
+}
+
+html[data-theme="dark"] .metric-table th {
+    background: #202932;
+}

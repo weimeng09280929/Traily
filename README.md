@@ -1,171 +1,292 @@
-# 科研论文 Agent 系统（Scientific Research Agent System）
+# Traily 研迹
 
-一个面向科研全生命周期的多 Agent 系统，覆盖 **研究主题挖掘 → 文献查找 → 方法设计 → 实验设计 → 论文写作** 五阶段，配以版本管理、溯源校验、方法↔代码对齐可视化，让科研人员在人机交互中倍感赋能。
+> 从一个科研兴趣出发，沿着引文往上溯，看清它从哪来、谁在做、还能往哪走；把零散线索收成自己的研究问题和方法草案。
 
-## 核心设计理念
+面向**科研新手**的研究起点工具。不是「输入题目自动写论文」的黑盒，而是一段**可往返、可核查、结论由你确认**的研究引导过程：资料、判断依据和方法草案逐步沉淀在同一个项目里。
 
-针对当前 AI 辅助 research 的典型痛点：
+[为什么是研迹](#为什么是研迹) · [研究主线](#研究主线六步可往返) · [功能全景](#功能全景) · [系统架构](#系统架构) · [技术设计](#关键技术设计) · [快速开始](#快速开始) · [项目结构](#项目结构)
 
-| 痛点 | 本系统应对 |
-|------|-----------|
-| 结果不可验证 | 溯源链硬校验 + Claim 证据关联 + inspect 工具透明化全部产出 |
-| 工作不够创新 | 原子概念分解 + 公式↔代码双向映射，避免论文写一套代码做一套 |
-| 写作不可参考 | 层级式论文生成（大纲→按章填充→审稿），每章显式关联 Claim |
-| 实验失败强行写论文 | experiment_failed 自然停止，诚实评估「实验是否验证核心 Claim」 |
+![Traily 研迹 工作台](docs/images/workbench.png)
+
+---
+
+## 为什么是研迹
+
+科研新手真正的困难不是「不知道写什么」，而是**起点太多却都没有抓手**：一篇看不懂的论文、一个模糊的兴趣、一次竞赛通知、一个不熟悉的研究团队。通用聊天机器人能陪聊，但答完就散了——下次打开，线索、依据和判断全都不在了。
+
+Traily 研迹把这件事拆成三件具体、可核查的动作：
+
+| | 动作 | 解决的问题 |
+| --- | --- | --- |
+| **溯** | 论文出处与版本脉络 | 这篇东西可信吗？是正式发表、预印本还是会议摘要？有没有更新版本？ |
+| **识** | 研究团队与其在研方向 | 谁在做这个方向？他们最近在推进什么？这个团队适不适合我？ |
+| **续** | 把零散线索收成研究问题 | 我到底想问什么？这个问题有没有文献支撑？要怎么做才能回答它？ |
+
+这三个动作对应一个真实的认知顺序：**先确认资料可信（溯），再找到人或团队（识），最后才谈自己的问题（续）**。跳过前两步直接生成方案，产出的往往是「看起来完整、其实没有依据」的东西。
+
+### 四条明确的边界
+
+这四条不是自我设限，而是产品定位的一部分，也写进了界面文案：
+
+1. **研究表明，但不替你下结论。** 研究问题、创新点候选、方法草案，全部需要你**明确确认**才成为正式内容。模型输出先进入 `Suggestion`，采纳后才成为 `WorkItem`。
+2. **引导止于方案设计。** 不执行实验、不训练模型、不生成整篇论文。
+3. **不保证创新成立。** 系统会区分「文献支持的内容」和「待验证的设想」，不会把设想包装成结论。
+4. **依据可核对。** 每一处引用都能定位到本轮实际送入模型的原文选段；定位不到的直接丢弃，而不是留一句「据研究显示」。
+
+---
+
+## 研究主线（六步可往返）
+
+产品内的研究引导是**六步、可往返**的，不必逐项完成——已有方向可以从第二步开始，已有论文可以直接从第三步导入。
+
+```mermaid
+flowchart LR
+    S1["① 说说兴趣与条件<br/><small>方向 / 基础 / 时间 / 资源</small>"]
+    S2["② 逐步明确研究方向<br/><small>缩小范围</small>"]
+    S3["③ 导入或检索文献<br/><small>PDF / 多源检索</small>"]
+    S4["④ 结合资料讨论<br/><small>做了什么 / 依据 / 限制</small>"]
+    S5["⑤ 确认研究问题<br/><small>区分支持与待验证</small>"]
+    S6["⑥ 形成方法草案<br/><small>明确采纳才生效</small>"]
+
+    S1 --> S2 --> S3 --> S4 --> S5 --> S6
+    S6 -.修订.-> S5
+    S4 -.补充文献.-> S3
+    S2 -.换方向.-> S1
+
+    S5 -->|用户确认| W["正式 WorkItem<br/>项目资产"]
+    S6 -->|用户采纳| W
+```
+
+每一步的产出都落在项目里，不是一个聊完就消失的会话：
+
+| 步 | 你做什么 | 系统做什么 | 落成什么 |
+| --- | --- | --- | --- |
+| ① | 说方向、基础、时间预算，或者只说「我是学材料的」 | 识别专业、给可选方向与起步动作 | 项目背景 |
+| ② | 从候选方向里挑，或继续收窄 | 结合你的条件缩小范围，给出为什么值得看 | 方向选择 |
+| ③ | 上传 PDF，或明确发起检索 | 有界多源检索、解析、分块入知识库 | 文献条目 |
+| ④ | 提问题，或让系统「带我读这篇」 | 按目的/方法/实验/局限组织阅读，标注实际读取范围 | 阅读笔记与依据 |
+| ⑤ | 判断哪个问题值得做 | 区分文献支持与待验证设想，列出待核对项 | 研究问题 |
+| ⑥ | 审阅步骤、比较方式、可行性 | 核对条件一致性与引用来源 | 方法草案 → 正式方案 |
+
+---
+
+## 功能全景
+
+### 一、方向发现（产品的入口）
+
+- **从专业出发**：说出「我是学网络安全的」「本科读材料」，本地专业目录匹配到对应领域（`content/discovery/major-catalog.json`），给可选方向与第一个具体动作，**不依赖模型**。
+- **从兴趣出发**：连专业都说不清也能开始，系统按你的描述给出候选方向。
+- **从一篇论文出发**：贴 DOI、arXiv 链接或 PDF，系统解析这篇东西的身世——正式发表 / 预印本 / 版本关系。
+- **官方竞赛赛题**：内置有界官方赛题目录（附来源公告与原文链接），只有当一个题目**真正匹配**用户话题时才展示；仅出现字段名不算匹配。
+- **方向实践**：为推荐方向配一套可执行的比较练习（研究对象 / 材料范围 / 比较方法 / 预期产出 / 仍待核对），带版本号，旧版本不覆盖。
+
+### 二、论文与文献
+
+- **身份与版本**：DOI 归一化、预印本与正式版关联、撤稿与替代版本标记。同一篇论文不因链接不同而重复入库。
+- **导入**：PDF / TXT / Markdown 上传，MinerU 解析，区分标题、摘要与正文。
+- **多源检索**：arXiv / Semantic Scholar / OpenAlex / Crossref / Sciverse，**有界检索**（明确的条数与轮次上限），并区分「成功但无结果」「来源失败」「被筛选排除」「部分完成」四种状态——检索透明，不假装全都查到了。
+- **带问题阅读**：从研究目的、方法、实验、局限等角度组织，也支持自定义提问。
+- **全篇与双篇对比**：单篇全篇精读；两篇论文按维度对比，带预算控制（避免失控的长上下文调用）。
+- **图表解读**：论文图表作为独立证据资产，讨论必须**锚定图注**，不脱离图注自由发挥。
+
+### 三、研究问题与方案
+
+- 从兴趣、阅读笔记、研究缺口中**逐步收敛**到候选研究问题，由用户明确确认。
+- 覆盖**计算研究、理论研究、实验研究设计**三种方案类型。
+- 生成草案 → 核对比较条件与评价方法 → 从原草案发起修订 → 明确采纳为正式方案。
+- 版本链完整：`draft → revised → adopted`，旧版本保留替代关系，可回溯。
+- 导出：Markdown 为主，另有 Word / PDF 与单篇论文下载。
+
+### 四、研究团队与渠道
+
+- **团队证据**：研究团队及其在研方向，来源限定为团队主页、机构页面等可核对的公开来源，保留来源链接与关系说明。
+- **渠道评估**：期刊/会议目录（SCIE / JCR / CAS 分区体系），支持导入本地授权数据；期刊质量查询为纯静态映射（JCR 2025 版 + 中科院分区），无网络请求、O(1) 查询，未命中返回默认值而不阻塞流程。
+
+### 五、工作台与协作
+
+- **项目即课题**：一个项目集中保存文献、笔记、研究问题、正式方案；项目总览、文件夹、最近对话。
+- **项目内多会话**：同一项目下多段独立对话，**共享正式材料、隔离聊天历史**；支持会话跨项目移动。
+- **背景变更复核**：项目背景（目标、数据、设备、时间预算）改动后，依赖它的条目自动打上**复核标记**，避免方案与前提脱节。
+
+### 六、账号、计费与运维
+
+- **四种运行模式**，一套代码：
+
+  | 模式 | 身份来源 | 用途 |
+  | --- | --- | --- |
+  | `local` | 免登录 | 本地演示 |
+  | `accounts` | 本机账号库 | 本地多用户、账号隔离 |
+  | `public` | 公开免登录 | 只读/公开演示 |
+  | `cloud` | WorkBuddy 云服务邮箱验证码 | 线上部署 |
+
+- **本机也能完整演练线上注册**：`accounts` 模式同样走验证码流程，只是不发邮件——码直接显示在弹窗上。这样「发码 → 错码 → 过期 → 重发」这些分支在本机就能验证，不必等上线才第一次执行。
+- **科研点计费**：按真实 token 用量结算。调用前先按「单价 × prompt 长度 × max_tokens」估出上限，余额不足直接拒绝（不发请求）；调用后按 `usage` 真实 token 重算，多退少补。也支持用户自带密钥，费用直接走自己的账户。
+- **整套本地化交付**：argon2 账号体系、session + CSRF、单实例锁、资源限额、冷备份与恢复到新目录。
+
+### 七、界面
+
+- 原生 HTML / CSS / JS，**零构建步骤**，后端直接提供静态资源。
+- 五套主题：`warm` / `white` / `green`（护眼）/ `classic` / `dark`，另有「跟随系统」。
+- 登录页为单幅星轨插画 + 磨砂卡片；标题使用楷体（`Kaiti SC` / `STKaiti` / `华文楷体`），不下载 webfont。
+- MathJax 公式渲染、DOMPurify 净化。
+
+---
+
+## 系统架构
+
+系统是**两层并存**：产品层是网页工作台，引擎层是独立的多阶段流水线。两者共享底层能力，但**运行时不互相依赖**——这是刻意的，理由见下文。
+
+```mermaid
+flowchart TB
+    subgraph PRODUCT["产品层 · 网页工作台"]
+        UI["原生前端<br/>4 页面 · 22 个 JS 模块 · 零构建"]
+        API["FastAPI<br/>103 条路由"]
+        WS["core/workspace<br/>37 个领域模块"]
+        RT["core/research_tasks<br/>对话内检索任务"]
+        UI --> API --> WS
+        API --> RT
+    end
+
+    subgraph ENGINE["引擎层 · 多阶段流水线（独立 CLI）"]
+        CLI["runtime/cli.py"]
+        PIPE["runtime/pipeline.py"]
+        ORCH["core/orchestration<br/>Graph / GraphRunner"]
+        NODES["stages/<br/>7 类阶段子图 · 42 个节点"]
+        CLI --> PIPE --> ORCH --> NODES
+    end
+
+    subgraph SHARED["共享能力层"]
+        LLM["core/llm<br/>多厂商路由 · 计费"]
+        KB["core/knowledge<br/>SQLite + 向量"]
+        TOOLS["core/tools<br/>检索 · 解析 · 溯源"]
+    end
+
+    WS --> SHARED
+    RT --> SHARED
+    NODES --> SHARED
+
+    subgraph INFRA["基础设施"]
+        DB["每项目独立 SQLite<br/>WAL · BEGIN IMMEDIATE"]
+        FS["文件存储 / PDF 快照"]
+        AUTH["账号 · session · CSRF"]
+        OPS["单实例锁 · 限额 · 备份恢复"]
+    end
+
+    SHARED --> INFRA
+    API --> INFRA
+```
+
+### 为什么是两层，而不是一套
+
+实际情况值得说清楚：**网页产品走的是工作台主线（`core/workspace`），不走 DAG 流水线**。流水线引擎由 `runtime/cli.py` 独立驱动，面向「完整科研链路」的批处理场景。
+
+这么做的原因是两者的需求根本不同：
+
+- 网页工作台要的是**一次次小步、可往返、随时中断**的交互。用户会在第 4 步退回第 2 步，会在两个方向之间来回试。用 DAG 描述这种交互，等于给每条可能的回头路都建一个节点。
+- 多阶段流水线要的是**长链路、可恢复、可重放**。跑一次「调研 → 思路 → 方案 → 实验 → 写作」可能要几十分钟、几十次模型调用，中途服务重启必须能续跑。
+
+硬把两者塞进一套编排，结果通常是两边都别扭：网页端为了迁就 DAG 变得僵硬，流水线为了迁就网页变得不可恢复。所以这里选择共享能力层（LLM、知识库、检索工具、Artifact），但各自保留自己的驱动方式。
+
+---
+
+## 关键技术设计
+
+| 设计 | 实现方式 | 为什么这么做 |
+| --- | --- | --- |
+| **引用防伪造** | 只向模型暴露可选的 `evidence_id`，不暴露完整 schema；`guidance_policy` 二次校验引用存在性、数量与操作类型 | 让「编造引用」在结构上不可能，而不是靠提示词请求它别编 |
+| **建议与正式记录分离** | 模型输出先进 `Suggestion`，用户采纳后才成为 `WorkItem`；版本链 `draft → revised → adopted` | 研究结论的责任必须落在人身上，模型只能提议 |
+| **对话链路可靠性** | 用户消息先落库 + `request_id` 幂等 + 请求状态可查 + 显式重试 + 迟到响应 token 校验 + `revision` 乐观锁 | 模型调用可能几十秒，网络会断、页面会刷新。消息不能因为一次失败就消失 |
+| **并发与事务** | SQLite `BEGIN IMMEDIATE` 实现 compare-and-save；网络/模型调用期间**不持锁**，先生成草案再短事务写入；项目级文件锁串行化同项目写操作 | 长事务持锁会把整个项目卡住；短事务 + 内容版本号既安全又不阻塞 |
+| **迁移必须真的生效** | 升级前用独立连接读版本号并**立即关闭**，迁移提完再开新连接做收尾自检 | 踩过：外层连接读版本号不关，内层迁移拿不到 EXCLUSIVE 锁，**迁移静默不生效且不报错** |
+| **失败计数不能被回滚吃掉** | 先算清结果、提交计数，再在事务外抛异常 | 踩过：`raise` 写在事务内，每次异常触发回滚，刚 +1 的次数一起被撤销，「错 5 次作废」形同虚设 |
+| **DAG 编排** | `Graph.validate()` 校验拓扑无环与可达性；`GraphRunner` 支持 `start / start_at / resume_after_human`；节点间只通过强类型 `ContextKey` 读写 `ExecutionContext` | 节点不直接互相调用，链路可静态检查 |
+| **人在环可恢复** | 6 个人工节点返回 `PENDING_HUMAN` 阻塞等待；检查点保存上下文快照；每节点完成即落盘 | 服务重启后能从中断处续跑，而不是从头再来 |
+| **路径可移植** | `ProjectPaths` 统一生成路径，禁止业务代码硬编码；`.sra-relocation.json` 支持数据目录跨机迁移 | 数据搬到别的机器/目录后不必改代码 |
+| **离线可用** | `SRA_DRY_RUN` 默认开启，无模型凭据时降级为规则引擎 + 占位数据 | 没有 API key 也能把整条流程走完，开发和演示不被凭据卡住 |
+
+---
+
+## 技术栈
+
+- **后端**：Python 3.10+ · FastAPI（103 条路由）· Pydantic v2 · SQLite（WAL）· ChromaDB（可选，无依赖时自动降级）
+- **前端**：原生 HTML / CSS / JavaScript，无构建步骤；MathJax、DOMPurify
+- **AI 能力**：统一 `LLMRegistry` 多厂商适配（OpenAI / Anthropic / DeepSeek / MiniMax / MiMo / Spark / SiliconFlow / 本地兼容服务）；**36 个任务级模型路由**（`config/tasks.yaml`），避免模型名硬编码在业务代码里；结构化输出与截断修复
+- **计费**：TokenDance 网关 + 科研点账本，按真实 token 结算，支持用户自带密钥
+- **数据来源**：arXiv / Semantic Scholar / OpenAlex / Crossref / Sciverse；MinerU PDF 解析；Materials Project / OQMD / NOMAD 交叉验证
+- **部署**：Docker · WorkBuddy 云托管 · Hugging Face Spaces · Render · Replit
+
+代码规模：Python 约 5.99 万行，前端 JS 约 1.36 万行，CSS 约 0.93 万行；103 个 Python 测试文件 + 75 个浏览器端到端脚本。
+
+---
 
 ## 快速开始
 
-### 1. 环境准备
+需要 **Git** 与 **Python 3.10+**。前端由后端直接提供，无需单独构建。
 
-```bash
-pip install -r requirements.txt
+### 方式一：双击启动（Windows）
+
+安装完成后双击 [Traily 研迹.cmd](Traily%20研迹.cmd)，打开 <http://127.0.0.1:8077/>。沿用本地账号目录，默认关闭外部检索与模型调用。
+
+### 方式二：命令行
+
+```powershell
+git clone https://github.com/weimeng09280929/scientific-agent.git
+cd scientific-agent
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 免登录演示（端口 8001）
+.\venv\Scripts\python.exe -m tools.serve_local --mode demo --port 8001
 ```
 
-### 2. 配置 MiniMax API
+打开 <http://127.0.0.1:8001/>。
 
-复制 `.env.example` 为 `.env`，填入你的 MiniMax Token Plan key：
+体验注册、登录与账号间项目隔离：
 
-```bash
-cp .env.example .env
-# 编辑 .env，填入：
-# MINIMAX_API_KEY=sk-cp-xxxxxxxxxxxx
-# MINIMAX_BASE_URL=https://api.minimaxi.com/v1
+```powershell
+.\venv\Scripts\python.exe -m tools.serve_local --mode accounts --port 8077 --allow-registration
 ```
 
-> MiniMax Plus ¥49/月套餐即可（6亿+ token/月，1M 上下文）。key 与 endpoint 必须匹配（国内版用 `api.minimaxi.com`）。
+注册时会看到**本机验证码直接显示在弹窗上**——本机没有邮件通道，码改为直接回显；线上（`cloud` 模式）同一个流程改为发到邮箱。
 
-### 3. dry_run 验证架构（默认，不调 API）
+### 接入真实模型
 
-```bash
-python -m runtime.cli run --topic "联邦学习中的公平激励机制设计" --force-writing --verbose
+复制 `.env.example` 为 `.env`，填入模型服务凭据，核对 `config/tasks.yaml` 的任务路由，然后加 `--allow-live-model` 启动。在线文献检索另需 `--allow-live-sources`——**检索和模型是两个独立的开关**，默认都关着。
+
+### 运行测试
+
+```powershell
+.\venv\Scripts\python.exe -m pip install pytest pytest-asyncio httpx
+.\venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-dry_run 模式用占位数据跑通全 5 阶段 24 节点，验证架构完整性，不消耗 token。
+---
 
-### 4. 真实运行
+## 项目结构
 
-```bash
-# 全流程（research→writing）
-python -m runtime.cli run --topic "联邦学习中的公平激励机制设计" --no-dry-run
+| 路径 | 内容 |
+| --- | --- |
+| `web/` | FastAPI 主应用（`api.py` 103 条路由）+ 6 个业务路由模块 + 原生前端（4 页面 / 22 模块） |
+| `core/workspace/` | 工作台领域层 37 个模块：项目、对话、方向发现、论文阅读、研究问题、方案版本、账号 |
+| `core/research_tasks/` | 对话内多源检索任务 11 个模块：规划、覆盖度、排序、综合、报告 |
+| `core/knowledge/` | SQLite + 向量知识库 11 个模块：schema、store、材料分析 |
+| `core/tools/` | 检索与解析工具 24 个：arXiv / OpenAlex / Crossref / Semantic Scholar / Sciverse、DOI 解析、MinerU、期刊质量、数据溯源 |
+| `core/llm/` | 多厂商 Provider 抽象、任务路由、TokenDance 客户端、计费 |
+| `core/orchestration/` + `stages/` | 自研 DAG 引擎 + 7 类阶段子图（调研 / 思路 / 方案 / 实验 / 写作 / 发现 / 方向），42 个节点 |
+| `runtime/` | 流水线运行时与独立 CLI |
+| `content/` | 本地目录数据：专业目录、方向实践、官方赛题、团队种子、渠道评估 |
+| `tools/` + `tests/` | 本地启动、账号与备份工具；103 个测试文件 + 75 个浏览器验收脚本 |
+| `docs/` | 使用文档、管理员后台、TokenDance 接入、各阶段验收记录、开发者代码维基 |
 
-# 只跑到实验阶段（跳过写作，验证研究链路）
-python -m runtime.cli run --topic "..." --no-dry-run --stop-before writing
+项目数据以 SQLite 和本地文件保存。密钥、账号与私人文献留在本机，不进版本库。
 
-# 恢复中断的项目
-python -m runtime.cli resume --project-id proj_xxx
+---
 
-# 查看项目状态
-python -m runtime.cli status --project-id proj_xxx
-```
+## 文档
 
-真实模式下，遇到人工节点会交互式询问（`input()`）。自动化迭代可用 `smoke_test.py`：
-
-```bash
-# 自动确认人工节点，跑 research→experiment
-$env:SRA_SMOKE_REAL='1'; python smoke_test.py
-
-# 自动确认人工节点，跑含写作的完整流程
-$env:SRA_SMOKE_REAL='1'; $env:SRA_SMOKE_INCLUDE_WRITING='1'; python smoke_test.py
-```
-
-## 项目检查与可视化
-
-```bash
-# 项目概览（论文/思路/Claim/实验计数）
-python -m tools.inspect_project --project-id proj_xxx --section overview
-
-# 论文清单
-python -m tools.inspect_project --project-id proj_xxx --section papers
-
-# Claim 与证据链
-python -m tools.inspect_project --project-id proj_xxx --section claims
-
-# 实验结果
-python -m tools.inspect_project --project-id proj_xxx --section experiments
-
-# 方法文档
-python -m tools.inspect_project --project-id proj_xxx --section method
-
-# 方法↔代码对齐（公式是否在代码中落地）
-python -m tools.inspect_project --project-id proj_xxx --section alignment
-
-# 全部信息
-python -m tools.inspect_project --project-id proj_xxx
-```
-
-## 架构概览
-
-```
-research   → ideation  → design    → experiment → writing(可选)
-6 节点        5 节点       6 节点      8 节点       6 节点
-```
-
-### 关键设计决策
-
-1. **实验失败是科研常态**：experiment 阶段产出 `EXPERIMENT_OUTCOME`，success=False 时不进入 writing，避免「为写论文而写论文」
-2. **dry_run 默认开启**：不调 API 用占位数据验证架构，`SRA_DRY_RUN=false` 启用真实调用
-3. **原子概念分解（AI-Researcher）**：方法拆为最小可独立验证概念，建立「公式↔代码」双向映射
-4. **层级式论文生成（AI-Researcher）**：大纲→按章填充→审稿三阶段，避免一次性生成全文的结构松散
-5. **人工节点回调**：CLI 用 `input()`，自动化迭代用 `auto_human_callback`
-6. **溯源链硬校验**：writing 前强制校验 Claim 已 VERIFIED + Experiment 已 COMPLETED
-
-### 文件结构
-
-```
-core/
-  config.py                    # 全局配置 + dry_run 开关
-  llm/                         # LLM 适配层（MiniMax/OpenAI 兼容）
-  orchestration/               # 图编排引擎（Graph/Runner/Node）
-  knowledge/                   # SQLite 知识库（Paper/Claim/Experiment/Artifact）
-  artifacts/                   # Artifact 版本管理 + 溯源校验
-  tools/                       # arxiv/S2 检索 + 代码沙盒运行
-stages/
-  research/    # 主题精炼→子问题分解→论文抓取→相关性筛选→入库→交叉验证
-  ideation/    # 思路生成→人工探讨→三维度验证→Claim 草拟
-  design/      # 原子概念分解→方法形式化→Claim 证据关联→方法 Artifact
-  experiment/  # 实验配置→代码生成→导师审查→运行→异常检测→Claim 验证→成败评估
-  writing/     # 溯源校验→风格学习→大纲→按章撰写→审稿→终稿确认
-runtime/
-  pipeline.py                  # 端到端编排
-  cli.py                       # CLI 入口
-tools/
-  inspect_project.py           # 项目检查与可视化
-config/tasks.yaml              # 任务路由（全 minimax MiniMax-M3）
-```
-
-## 配置说明
-
-### 任务路由（config/tasks.yaml）
-
-所有 task 路由到 `minimax` provider，model 统一 `MiniMax-M3`。切换 provider 只需改 yaml：
-
-```yaml
-tasks:
-  writing_section_draft:
-    provider: mimo           # 切换到 MiMo
-    model: MiMo-V2-Pro
-    temperature: 0.4
-```
-
-### dry_run 开关
-
-- `.env` 中 `SRA_DRY_RUN=true`（默认）：占位数据，不调 API
-- `.env` 中 `SRA_DRY_RUN=false`：真实调用 MiniMax API
-- CLI `--no-dry-run` 覆盖环境变量
-
-## 开发溯源
-
-核心推进记录在 [DEVLOG.md](DEVLOG.md)，每轮含「目标 / 改动 / 验证 / 问题与修复 / 下一步」。
-
-## 已知限制
-
-1. **Semantic Scholar 限流**：免费 API 429 限流严重，arxiv 已足够；S2 失败时优雅降级
-2. **嵌入模型缺失**：MiniMax 无嵌入 API，未配 `OPENAI_API_KEY` 时向量检索降级为关键词检索
-3. **长中文 JSON 脆弱**：MiniMax M3 生成 1000+ 字中文 reason 时 JSON 转义偶发失败，各 agent try/except 回退占位
-4. **实验代码质量**：LLM 生成的实验代码可能跑不通，由 CodeReview 多轮迭代 + experiment_failed 自然停止应对
-
-## 测试
-
-```bash
-pytest tests/ -v
-```
+- [安装与模型配置](docs/getting-started.md)
+- [使用指南](docs/user-guide.md)
+- [管理员后台](docs/admin-console.md)
+- [TokenDance 接入](docs/tokendance-integration.md)
+- [开发者代码维基](docs/code-wiki/README.md)
+- [开发日志（逐轮决策与踩坑记录）](DEVLOG.md)

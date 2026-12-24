@@ -32,6 +32,7 @@ class TaskConfig:
     temperature: float = 0.2
     max_tokens: int = 2048
     description: str = ""
+    context_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class TaskRouter:
                 temperature=cfg.get("temperature", 0.2),
                 max_tokens=cfg.get("max_tokens", 2048),
                 description=cfg.get("description", ""),
+                context_tokens=cfg.get("context_tokens"),
             )
 
         emb_data = data.get("embedding") or {}

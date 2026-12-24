@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Traily 研迹</title>
+  <defs>
+    <linearGradient id="sea" x1=".18" y1="0" x2=".65" y2="1">
+      <stop stop-color="#18b8a3"/>
+      <stop offset="1" stop-color="#06778a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#sea)"/>
+  <path fill="#fff" d="M9 20c14 2 21 9 21 19v14C23 47 17 44 9 44Z"/>
+  <path fill="#a1f6d6" d="M34 53c0-22 4-31 21-34v14Q42 37 34 53Z"/>
+  <path fill="#fff" d="M39 53q5-12 16-15v7q-8 1-16 8Z"/>
+  <path fill="#ffefa7" d="M32 5c2 9 3 10 12 12-9 2-10 3-12 12-2-9-3-10-12-12 9-2 10-3 12-12Z"/>
+</svg>

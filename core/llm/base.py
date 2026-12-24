@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import abc
+import re
 from dataclasses import dataclass, field
 from typing import Any, Optional, Type, TypeVar
 
@@ -18,8 +19,55 @@ from pydantic import BaseModel
 T = TypeVar("T", bound=BaseModel)
 
 
+def strip_think_tags(text: str) -> str:
+    """剥离模型输出中的 ``<think>...</think>`` 推理块，只保留最终答复。
+
+    MiniMax-M3 / glm-5.3-flash 等推理模型会把思考链（reasoning）一并拼进 ``content``，
+    污染下游报告 / 文档。此函数：
+    1. 反复移除非贪婪的 ``<think>...</think>`` 配对块（支持嵌套）；
+    2. 移除残留的孤立 ``<think>`` / ``</think>`` 标签；
+    3. 去掉首尾多余空白。
+
+    对不含标签的文本原样返回（仅做 strip）。
+    """
+    if not text:
+        return text
+    # 1. 反复剥离成对块（跨行、忽略大小写），直到不再变化，处理嵌套
+    prev = None
+    while prev != text:
+        prev = text
+        text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE)
+    # 2. 移除残留孤立标签（截断 / 不配对场景）
+    text = re.sub(r"</?think>", "", text, flags=re.IGNORECASE)
+    return text.strip()
+
+
 class LLMError(Exception):
     """LLM 调用错误。"""
+
+
+class LLMGatewayError(LLMError):
+    """网关明确告知了失败原因（余额不足 / 密钥失效 / 周期额度用尽）。
+
+    和普通 ``LLMError`` 的区别在于**出路不同**：普通错误重试有可能成功，
+    这个错误必须让用户做点什么（充值 / 重新授权 / 等额度重置）才有意义。
+    上层据此给出可照做的提示，而不是"请稍后重试"。
+    """
+
+    def __init__(self, message: str, recovery_action: str | None = None):
+        super().__init__(message)
+        self.recovery_action = recovery_action
+
+
+class LLMStructureError(LLMError):
+    """Bounded field paths/types only; never retain raw model text or values."""
+    def __init__(self, message, issues):
+        self.structure_issues = issues[:8]
+        super().__init__(message)
+
+
+class LLMTruncatedError(LLMError):
+    """响应因输出预算耗尽而截断，不应误报为文献不足或普通 JSON 错误。"""
 
 
 @dataclass
@@ -93,6 +141,7 @@ class StructuredOutputRequest:
     temperature: float = 0.0  # 结构化输出默认低温
     max_tokens: int = 4096
     extra: dict[str, Any] = field(default_factory=dict)
+    automatic_retry: bool = True
 
     def __post_init__(self) -> None:
         if self.prompt is None and self.messages is None:
