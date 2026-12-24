@@ -1,6 +1,6 @@
-"""Materials Project API 交叉验证工具（赛题路线 A 硬要求）。
+"""Materials Project API 交叉验证工具。
 
-赛题路线 A「构效关系发现」明确要求「与公开数据库交叉验证」。
+构效关系结论需要与公开数据库交叉验证，避免只依赖单篇文献的自述数据。
 本工具提供：
 1. Materials Project REST API 接入（可选，需要 API key）
    - https://api.materialsproject.org
@@ -322,7 +322,7 @@ def cross_validate_discovery(
         f"使用 Materials Project API + 规则双路交叉验证（{len(report.results)} 条发现）"
         if mp_available
         else f"未配置 MATERIALS_PROJECT_API_KEY，仅使用规则交叉验证（{len(report.results)} 条发现）。"
-        f" 配置 API key 后可启用 Materials Project 数据库交叉验证以满足赛题路线 A 完整要求。"
+        f" 配置 API key 后可启用 Materials Project 数据库交叉验证。"
     )
     return report
 

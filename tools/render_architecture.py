@@ -257,7 +257,7 @@ def make_svg() -> str:
         ("KV 表", "save_kv/get_kv\n31 关键字段"),
         ("Paper", "保存/查询/去重\n外部 ID 索引"),
         ("Material + Property", "材料 + 性能 + 合成方法\nShannon 离子半径"),
-        ("Claim / Idea / Gap", "结构化实体\n赛题要求"),
+        ("Claim / Idea / Gap", "结构化实体"),
         ("Conflict", "结构化冲突实体\nIF/分区/新度裁决"),
         ("Evidence Log", "manual/retrieved\n按阶段落库"),
     ]
@@ -297,7 +297,7 @@ def make_svg() -> str:
     # ========== ⑦ 系统级指标面板 ==========
     metrics_y = ext_y + 110
     parts.append(f'<rect x="40" y="{metrics_y}" width="{W-80}" height="80" rx="8" fill="#f5f0ff" stroke="#7a4cb8"/>')
-    parts.append(f'<text x="60" y="{metrics_y+18}" font-size="13" font-weight="600" fill="#1a1a2e">⑦ 系统级指标面板 · System Metrics Panel（赛题 §4.2 强支撑 · 9 类指标自动聚合）</text>')
+    parts.append(f'<text x="60" y="{metrics_y+18}" font-size="13" font-weight="600" fill="#1a1a2e">⑦ 系统级指标面板 · System Metrics Panel（9 类指标自动聚合）</text>')
     metrics = [
         ("节点完成率", "41 节点"),
         ("KV 覆盖率", "31 字段"),

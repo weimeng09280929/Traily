@@ -254,7 +254,11 @@ def test_real_resources_and_every_project_route(isolated, monkeypatch):
             "request_id":"shared-task","artifact_type":"research-report",
             "suggestion_id":"known-draft","item_id":"known-item","artifact_id":"known-artifact","conflict_id":"known-conflict",
             "message_id":"known-message","action_id":"known-action","candidate_id":"known-candidate",
-            "object_id":"known-object","action":"save"}
+            "object_id":"known-object","action":"save",
+            # LaTeX 报告的两个端点带第二段路径参数：生成端 /latex-report/{kind}、
+            # 下载端 /download/{kind}-latex-report.{ext}。值本身不重要——这条测试
+            # 关心的是「非属主 404、匿名 401」，只要能把模板填成一个具体路径就行。
+            "kind":"research","ext":"tex"}
     global_routes={"/api/projects","/api/projects/batch-delete","/api/conversations/start","/api/conversations/recent",
                    "/api/teaching-cases","/api/teaching-cases/start","/api/conversation-capabilities","/api/data-sources",
                    "/api/auth/me","/api/auth/login","/api/auth/logout","/api/auth/options","/api/auth/register","/api/resource-limits",

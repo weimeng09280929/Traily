@@ -1,5 +1,5 @@
 ---
-title: 科研论文 Agent 系统（GOAI 方向三）
+title: Traily 研迹 · 科研起点工具
 emoji: 🧪
 colorFrom: indigo
 colorTo: blue
@@ -9,7 +9,7 @@ pinned: false
 fullWidth: true
 ---
 
-# 科研论文 Agent 系统（GOAI 方向三 · Web Demo）
+# Traily 研迹 · Web Demo
 
 材料科学文献驱动的科学发现智能体：**选题 → 文献检索 → 摘要 → 冲突裁决 → 构效关系发现 → 假设生成** 全流程。
 

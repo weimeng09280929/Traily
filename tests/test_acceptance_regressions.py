@@ -1,4 +1,5 @@
 """真实验收发现的截断与上下文膨胀问题。"""
+from contextvars import ContextVar
 from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
@@ -33,6 +34,12 @@ def test_structured_truncation_increases_budget_once_preserving_request(messages
 def test_provider_reports_truncation_instead_of_generic_json_error():
     provider = OpenAIProvider.__new__(OpenAIProvider)
     provider._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw:SimpleNamespace(choices=[SimpleNamespace(finish_reason="length",message=SimpleNamespace(content='{"value":'))]))))
+    # __new__ 绕过了 __init__，而 _pending / _retries 都是在 __init__ 里创建的。
+    # _request() 一进来就 self._pending.set([]) 再读 self._retries，缺任一个都会
+    # AttributeError，异常随后被 _translate_error 吞成通用 LLMError，测不到真正
+    # 想验证的截断分支。这里补上这两个字段，取值与 __init__ 保持一致。
+    provider._pending = ContextVar(f"test_provider_attempts_{id(provider)}", default=None)
+    provider._retries = 0
     with pytest.raises(LLMTruncatedError):
         provider.structured_output(StructuredOutputRequest(output_schema=Payload,prompt="test"),"m")
 

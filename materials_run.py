@@ -1,4 +1,4 @@
-"""材料科学文献调研真实运行（赛题方向三·基本任务验证）。"""
+"""材料科学文献调研真实运行（端到端基本任务验证）。"""
 import os
 import sys
 from pathlib import Path

@@ -1,6 +1,6 @@
 """材料数据库驱动的 Research Gap 证据增强工具（Materials Project + OQMD + NOMAD）。
 
-赛题明确鼓励结合 Materials Project（materialsproject.org）、OQMD（oqmd.org）、
+多个独立数据库交叉比对比单一来源可靠：Materials Project（materialsproject.org）、OQMD（oqmd.org）、
 NOMAD（nomad-lab.eu）等公开计算材料数据库交叉验证。本模块把这三库从
 「discovery 阶段的事后交叉验证」前移到「research 阶段的 Research Gap 识别」，
 用数据库的定量事实（数据条目密度 / 带隙 / 形成焓 / 稳定性）来提升 Gap 的：
@@ -192,7 +192,7 @@ class MaterialDBEvidence:
         }
 
     def db_evidence(self) -> dict[str, Any]:
-        """以「数据库证据」形式返回（供 Gap 挂载，赛题文献溯源完整性）。"""
+        """以「数据库证据」形式返回，供 Gap 挂载，保证结论可溯源。"""
         return self.to_dict()
 
 

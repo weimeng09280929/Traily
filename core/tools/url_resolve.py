@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 8
 # CrossRef 合规 User-Agent（其 API 政策要求带 mailto 联系方式）
-_UA = "SciResearchAgent/1.0 (GOAI contest; mailto:sci-agent@example.com)"
+_UA = "Traily/1.0 (research assistant; mailto:sci-agent@example.com)"
 
 # 补充材料 DOI 后缀，如 10.1021/acsami.9b15166.s001（优先取主版本）
 _SUPPLEMENT_RE = re.compile(r"\.s\d+$", re.IGNORECASE)

@@ -1856,7 +1856,7 @@ class CrossValidateAgent(AgentNode):
                 "actionability": "medium",
                 "cited_paper_ids": [fake_pids[0]] if fake_pids else [],
                 "cited_chunk_ids": [],
-                "rationale": "占位：评审要求方向三聚焦的跨子领域连接",
+                "rationale": "占位：跨子领域连接是材料发现中常被忽略的一类缺口",
                 "subquery": subqueries[0] if subqueries else "",
             })
 

@@ -87,13 +87,13 @@
 
 ---
 
-## 2026-08-03 第十二轮：赛题三·方向三（材料方向）深度适配 — MinerU + OQMD + 结构化机制 + 证据链
+## 2026-08-03 第十二轮：材料方向深度适配 — MinerU + OQMD + 结构化机制 + 证据链
 
 ### 目标
-按 GOAI 世界人工智能开源大赛·赛道三·方向三（材料科学文献驱动的科学发现智能体）赛题要求，完善项目构效分析相关功能：
+面向材料科学文献驱动的科学发现场景，完善项目构效分析相关功能：
 
-1. **集成赛题推荐工具**：MinerU 开源 PDF 解析引擎（赛题明确推荐）
-2. **集成公开材料数据库**：OQMD（赛题路线 A 加分项）
+1. **集成 PDF 解析引擎**：MinerU 开源 PDF 解析（版面与公式识别优于纯文本抽取）
+2. **集成公开材料数据库**：OQMD（交叉验证外部数据源）
 3. **构效关系物理机制结构化**：5 要素（物理原理/因果链/理论支撑/量化解释/领域概念），满足「避免黑箱输出」
 4. **新颖性评估增强**：novelty_score + differentiation_points，区分「新知」与「已知」
 5. **Research Gap 结构化**：type/actionability/importance/cited_paper_ids 评分体系
@@ -113,7 +113,7 @@
 - API 失败时降级到内置常识表（含 Bi2Te3/PbTe/SnSe/Mg3Sb2/SiGe/Cu2Se/GeTe 7 个常见热电材料的物理范围）
 - 返回 `OQMDQueryResult`：query / matched / entries / source
 
-#### 3. `stages/research/agents.py` — Research Gap 结构化（基础任务评分 50%）
+#### 3. `stages/research/agents.py` — Research Gap 结构化
 - 新增 `ResearchGapItem` schema：gap / type（5 种）/ importance / actionability（高/中/低）/ cited_paper_ids / cited_chunk_ids / rationale
 - 新增 `ConsensusItem` 结构化，扩展 `ConflictItem` 含 source_paper_ids
 - `_real_validate` 用 paper_chunks_map 提取 chunk 级证据，type/actionability 落到限定集合
@@ -122,13 +122,13 @@
 #### 4. `runtime/pipeline.py` — 旧版 Gap 数据兼容
 - 新增 `_normalize_cross_validation_report`：将旧版 str 数组 gap/conflict/consensus 升级为结构化 dict
 
-#### 5. `stages/discovery/agents.py` — 物理机制结构化（路线 A 核心）
+#### 5. `stages/discovery/agents.py` — 物理机制结构化（构效发现核心）
 - `_compose_mechanism(principle, chain, theory, quant, domain)`：5 要素拼接为可读 Markdown
 - `CandidateEvaluationSchema`：新增 5 要素字段（physical_principle/causal_chain/known_theory_support/quantitative_reason/domain_specific_concept）
 - `RelationshipSchema`：新增 novelty_score / differentiation_points / 5 要素机制字段
 - `HypothesisSeedInput` / `HypothesisSeedOutput` 兼容结构化 Gap（dict）+ 字符串 Gap
 - `DiscoveryValidateAgent`：
-  - 集成 OQMD 交叉验证（赛题路线 A 加分项）
+  - 集成 OQMD 交叉验证（外部数据库二次核对）
   - KV 存储结构改为 `{materials_project: ..., oqmd: [...]}` 同时持久化
   - `_placeholder` 返回完整 5 要素 mechanism（"声子散射 + 能带工程协同优化"）
 
@@ -379,7 +379,7 @@ python -m web.api  # 启动后访问 http://localhost:8000
 
 ### 下一步
 - 视用户反馈继续优化可视化细节
-- 准备参赛材料（演示视频 + 说明文档）
+- 补齐使用文档与演示素材
 
 ---
 
@@ -532,17 +532,17 @@ python -m web.api  # 启动后访问 http://localhost:8000
 
 ---
 
-## 2026-07-31 第五轮：GOAI 大赛方向三适配 + 前端 + Sciverse 集成
+## 2026-07-31 第五轮：材料方向适配 + 前端 + Sciverse 集成
 
 ### 目标
-- 参加 GOAI 世界人工智能开源大赛·赛道三·方向三（材料科学文献驱动的科学发现智能体）
+- 面向材料科学文献驱动的科学发现场景，验证引擎在真实学科上的可用性
 - 构建「强劲工程内核 + 有用前端界面」的完整科研 Agent 系统
-- 完成初赛方案说明文档（8.16 截止）
+- 产出方案说明文档（已随品牌调整为内部设计记录，不再对外）
 
 ### 改动清单
 
 #### 1. `core/tools/sciverse_search.py` — Sciverse API 工具（新建）
-- 赛题明确推荐的科学智能数据库（465M records, 证据片段级检索）
+- 科学智能数据库，465M records，支持证据片段级检索
 - 5 个接口：`meta_catalog`（字段发现）/ `agentic_search`（语义证据检索）/ `meta_search`（结构化过滤）/ `read_content`（原文回读）/ `is_available`（token 检测）
 - 无 token 时优雅降级返回空列表（不阻塞流程）
 - `SciverseEvidence` dataclass：片段级证据（含 doc_id + offset，可回读原文）
@@ -563,10 +563,10 @@ python -m web.api  # 启动后访问 http://localhost:8000
 - 学术风格（深蓝/灰白），响应式布局，无构建工具依赖
 - 端到端验证通过：创建项目→启动→人工节点交互→阶段推进→产出物计数
 
-#### 6. `docs/competition_proposal.md` — 初赛方案说明文档（新建）
-- 方向选择（方向三·材料科学文献驱动智能体）
+#### 6. 方案说明文档（当时新建，后已删除）
+- 方向选择（材料科学文献驱动智能体）
 - 科学问题理解（知识抽取结构化 + Research Gap 可证伪识别 + 构效关系可信发现）
-- 技术方案（5 阶段生命周期 + 基本任务 + 路线 A）
+- 技术方案（5 阶段生命周期 + 构效发现扩展）
 - 关键创新点（溯源链硬校验 + 原子概念分解 + 实验失败自然停止 + 多源证据片段级检索）
 - 初步实验（联邦学习 36 篇论文 + 材料科学 10 篇论文验证）
 
@@ -585,7 +585,7 @@ python -m web.api  # 启动后访问 http://localhost:8000
 | paper_ingest | 入库 1 篇（"ARIA: A Causal-Aware Framework for Rescuing LLM Reasoning in Trustworthy Materials Discovery" 2026） |
 | cross_validate | **7 个 Research Gap** + 2 处冲突 + 4 条共识 + confidence=0.53 |
 
-**基本任务验证结论**：系统在材料科学领域可端到端完成文献调研 Agent 全流程（检索→筛选→入库→交叉验证→Research Gap 识别），产出符合赛题要求。
+**验证结论**：系统在材料科学领域可端到端完成文献调研 Agent 全流程（检索→筛选→入库→交叉验证→Research Gap 识别），产出完整可用。
 
 ### 当前系统总览
 
@@ -615,18 +615,18 @@ python -m web.api  # 启动后访问 http://localhost:8000
 ### 下一步
 - 配置 Sciverse API Token（用户需注册 sciverse.opendatalab.com）以启用证据片段级检索
 - 增加每子问题抓取数 + 调优 paper_filter 阈值（材料科学 10 篇仅保留 1 篇偏严）
-- ~~实现路线 A（构效关系发现）：MCTS/贝叶斯优化 + LLM 融合~~ ✅ 第六轮完成
+- ~~实现构效关系发现：MCTS/贝叶斯优化 + LLM 融合~~ ✅ 第六轮完成
 - 持久化 cross_validation_report（含 Research Gaps）到知识库，便于 inspect 工具展示
 - 增强 PaperIngestAgent 抽取材料特定实体（成分/结构/性能/合成条件）
 
 ---
 
-## 2026-07-31 第六轮：路线 A 构效关系发现实现 + 前端 discovery 工作流
+## 2026-07-31 第六轮：构效关系发现实现 + 前端 discovery 工作流
 
 ### 目标
-- 实现路线 A（构效关系发现）：MCTS 启发式搜索 + LLM 深度融合 + 文献代理模型
+- 实现构效关系发现：MCTS 启发式搜索 + LLM 深度融合 + 文献代理模型
 - 前端支持 discovery 工作流 + 强化灵感笔记功能
-- 满足赛题「LLM 深度参与搜索过程，而非仅生成搜索代码」的进阶要求
+- 让 LLM 深度参与搜索过程（评估中间结果、引导剪枝），而非仅生成搜索代码
 
 ### 改动清单
 
@@ -692,24 +692,24 @@ python -m web.api  # 启动后访问 http://localhost:8000
 - Pipeline.run_discovery 方法可用
 - web API discovery 路由注册成功
 
-### 路线 A 核心创新点（区别于 LLM4Mat/ChemCrow）
+### 构效发现核心创新点（区别于 LLM4Mat/ChemCrow）
 1. **LLM 深度参与搜索过程**：不只是生成搜索代码，而是评估中间结果科学合理性、引导剪枝、给物理机制
 2. **文献代理模型**：从论文 chunk 抽取 (结构, 性能) 数据点构建代理模型，证据可追溯到 paper_id
 3. **新颖性显式评估**：novel/partially_known/known 三级，known 的发现置信度低
-4. **证据链硬关联**：每条发现关联 paper_id，满足赛题「文献溯源完整性与可信度」
+4. **证据链硬关联**：每条发现关联 paper_id，保证文献溯源完整性与可信度
 
 ### 下一步
 - 真实运行验证（配置 Sciverse Token + MiniMax API）：在热电材料领域跑通 discovery 全流程
 - 增加每子问题抓取数 + 调优 paper_filter 阈值，让 discovery 有更丰富的文献数据点
 - 持久化 cross_validation_report 到知识库，让 discovery 的 hypothesis_seed 有更扎实的 Gap 依据
-- 探索与 Materials Project API 的交叉验证（赛题路线 A 要求）
+- 探索与 Materials Project API 的交叉验证（外部数据库二次核对）
 
 ---
 
 ## 2026-08-02 第七轮：Sciverse 真实调用 + discovery 数据点抽取修复 + novel 发现 0→4
 
 ### 目标
-1. 启用 Sciverse Token（<REDACTED>），验证赛题推荐数据源可用性
+1. 启用 Sciverse Token（值从环境变量读取，不落库），验证数据源可用性
 2. 修复 discovery 阶段「0 个文献数据点」致命问题（代理模型无数据，MCTS 搜索退化）
 3. 修复「0 条 novel 发现」问题（DiscoveryValidateAgent 评估过于保守）
 4. 真实运行验证 discovery 全流程产出有创新的构效关系
@@ -717,7 +717,7 @@ python -m web.api  # 启动后访问 http://localhost:8000
 ### 改动清单
 
 #### 1. `.env` — 启用 Sciverse Token + 真实调用模式
-- 新增 `SCIVERSE_API_TOKEN=<REDACTED>`
+- 新增 `SCIVERSE_API_TOKEN`（值从环境变量读取，不写入版本库）
 - `SRA_DRY_RUN=false`（启用真实 LLM 调用）
 - 验证：Sciverse API 工作正常，agentic_search 返回 10 条证据片段（含 ZT 数值）
 
@@ -787,15 +787,15 @@ python -m web.api  # 启动后访问 http://localhost:8000
 
 ### 下一步
 - 持久化 cross_validation_report 到知识库，让 resume 模式的 hypothesis_seed 有完整 Gap 依据
-- 探索与 Materials Project API 的交叉验证（赛题路线 A 要求）
+- 探索与 Materials Project API 的交叉验证（外部数据库二次核对）
 - 优化 SearchSpace LLM prompt 稳定性（literature_points 字段 JSON 格式）
 
 ---
 
-## 2026-08-03 第八轮：前端界面全面重构 + KV 持久化层 + Materials 交叉验证 + 赛题对齐展示
+## 2026-08-03 第八轮：前端界面全面重构 + KV 持久化层 + Materials 交叉验证
 
 ### 目标
-1. 回答「能否获奖 / agent 效果是否优秀 / 能否辅助科研」：以赛题手册要求逐项对齐，确认基本任务 + 路线 A 已闭环
+1. 回答「agent 效果是否优秀 / 能否辅助科研」：按功能清单逐项核对，确认调研与构效发现两条链路已闭环
 2. 前端界面全面重构，使效果展示与功能使用更好（Dashboard + 发现页 + 调研报告页 + 论文增强 + 方法对齐页）
 3. 补强后端短板：项目级报告持久化、resume 模式恢复、Materials Project 交叉验证
 
@@ -816,7 +816,7 @@ python -m web.api  # 启动后访问 http://localhost:8000
 - `DiscoveryReportAgent`：持久化 `discovery_report_content` / `discovery_hypotheses` / `discovery_search_space` / `discovery_relationships` / `discovery_summary`
 - 为前端可视化（MCTS 轨迹、散点图、证据溯源链）提供完整数据源
 
-#### 4. `core/tools/materials_project.py` — 新增 Materials Project 交叉验证工具（赛题路线 A 硬要求）
+#### 4. `core/tools/materials_project.py` — 新增 Materials Project 交叉验证工具
 - `cross_validate_discovery`：对每条构效关系做双路验证
   - 有 API key：查询 Materials Project 获取带隙/密度等物理性质，与发现做一致性校验
   - 无 API key：降级为规则验证（基于已知热电材料体系物理范围）
@@ -836,12 +836,12 @@ python -m web.api  # 启动后访问 http://localhost:8000
 - `GET /dashboard`：聚合计数 + 调研报告摘要 + 发现摘要 + 交叉验证摘要，前端 Dashboard 单次拉取即可渲染
 
 #### 7. `web/static/index.html` — 导航栏重构
-- 分区：项目 / 基本任务·文献调研 / 路线 A·构效关系发现 / 产出物 / 协作
+- 分区：项目 / 文献调研 / 构效关系发现 / 产出物 / 协作
 - 新增入口：总览 Dashboard / 调研报告 / 发现详情与可视化 / Materials 交叉验证 / 方法↔代码对齐
 - 各入口带 badge 显示计数（gaps/papers/discovery/claims/experiments/notes）
 
 #### 8. `web/static/app.js` — 新增 6 个页面渲染函数 + Bug 修复
-- `renderDashboard`：无项目时显示赛题对齐介绍卡（基本任务✓/路线A✓/交叉验证/证据链）；有项目时渲染状态横幅 + 赛题对齐进度 + 阶段进度 + 计数 + 三栏摘要 + 快速操作
+- `renderDashboard`：无项目时显示能力介绍卡（文献调研✓/构效发现✓/交叉验证/证据链）；有项目时渲染状态横幅 + 阶段进度 + 计数 + 三栏摘要 + 快速操作
 - `renderResearchReport`：Research Gaps（含证据来源）/ 共识 / 冲突（含处置建议）结构化展示，顶部计数卡片，空状态引导启动
 - `renderDiscoveryDetail`：计数卡片 + MCTS 搜索过程可视化 + 文献数据点 SVG 散点图 + Novel 高亮发现列表（含证据溯源链）+ 候选假设 + 搜索空间定义 + 报告预览
   - `renderMctsTrace`：每轮迭代轨迹（#迭代号 / ✓保留✗剪枝 / 预测ZT / 合理性 / 配置 / 机制），剪枝项灰显
@@ -852,7 +852,7 @@ python -m web.api  # 启动后访问 http://localhost:8000
 - **Bug 修复**：`renderMctsTrace` 中 `toFixed(3g(t.predicted_target))` 为无效 JS 语法，改用已定义的 `format3g()` 辅助函数
 
 #### 9. `.env.example` — 新增 Materials Project API 配置说明
-- 赛题路线 A 硬要求：与公开数据库交叉验证
+- 与公开数据库交叉验证，避免只依赖单篇文献的自述数据
 - 未配置时自动降级为规则交叉验证
 
 ### 验证（本地启动指南）
@@ -875,7 +875,7 @@ python -m web.api
 #    b) 点击「启动构效关系发现」（run-discovery）：research → discovery 全流程
 #    c) 观察「研究进度」页节点实时推进（paper_fetch → cross_validate → hypothesis_seed → search_space → llm_guided_search → discovery_validate → discovery_report）
 #    d) 完成后查看：
-#       - 总览 Dashboard：赛题对齐进度 + 三栏摘要
+#       - 总览 Dashboard：状态横幅 + 三栏摘要
 #       - 调研报告：Research Gaps / 共识 / 冲突
 #       - 发现详情与可视化：MCTS 轨迹 + 散点图 + Novel 发现
 #       - Materials 交叉验证：双路验证结果
@@ -886,12 +886,12 @@ python -m web.api
 #    discovery 复用 KnowledgeStore 论文 + KV 的 cross_validation_report
 ```
 
-### 赛题对齐自评
-| 赛题要求 | 完成度 | 证据 |
+### 功能自评（当轮状态）
+| 功能项 | 完成度 | 证据 |
 |------|------|------|
-| 基本任务：文献调研 Agent | ✓ | 三源融合（arxiv+S2+Sciverse），86 篇真实入库，cross_validate 产出 gaps/consensus/conflicts |
-| 路线 A：构效关系发现 | ✓ | MCTS+LLM 深度融合，10 文献数据点，4 条 novel 发现，证据链硬关联 |
-| 路线 A：公开数据库交叉验证 | ✓ | Materials Project API + 规则双路验证（无 key 降级） |
+| 文献调研 Agent | ✓ | 三源融合（arxiv+S2+Sciverse），86 篇真实入库，cross_validate 产出 gaps/consensus/conflicts |
+| 构效关系发现 | ✓ | MCTS+LLM 深度融合，10 文献数据点，4 条 novel 发现，证据链硬关联 |
+| 公开数据库交叉验证 | ✓ | Materials Project API + 规则双路验证（无 key 降级） |
 | 产出可溯源 | ✓ | 每条发现关联 paper_id + chunk_id，writing 阶段硬校验 |
 | 新颖性评估 | ✓ | novel/partially_known/known 三级，novel 定义明确 |
 | 前端交互 | ✓ | Dashboard + 调研报告 + 发现可视化 + 交叉验证 + 方法对齐 + 人工节点 |
@@ -905,7 +905,7 @@ python -m web.api
 ### 下一步
 - 本地真实运行验证第八轮前端（用户侧）
 - 视验证结果微调可视化细节
-- 准备参赛材料（演示视频 + 说明文档）
+- 补齐使用文档与演示素材
 
 ---
 

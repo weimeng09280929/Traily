@@ -234,12 +234,12 @@ def _build_research_tex(inputs: dict[str, Any]) -> str:
 \titleformat{\section}{\large\bfseries\color{blue!60!black}}{\thesection}{0.6em}{}
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small SciFinder-Agent 文献调研报告}
+\fancyhead[L]{\small Traily 研迹 · 文献调研报告}
 \fancyhead[R]{\small """ + _escape_tex(_today()) + r"""}
 \fancyfoot[C]{\thepage}
 
 \title{\textbf{""" + topic + r"""} \\[0.3em] \large 文献调研报告（自动生成）}
-\author{SciFinder-Agent Team \\ \small \texttt{scifinder-agent@github.com}}
+\author{Traily 研迹 \\ \small 由本地项目数据自动生成}
 \date{\today}
 
 \begin{document}
@@ -280,7 +280,7 @@ def _build_research_tex(inputs: dict[str, Any]) -> str:
 \end{longtable}
 
 \section{局限性说明}
-本报告由 SciFinder-Agent 系统自动从知识库生成。如需引用具体文献，
+本报告由 Traily 研迹系统自动从项目知识库生成。如需引用具体文献，
 请通过项目级 \texttt{evidence\_log} 表追溯原始 paper\_id 与子问题检索记录。
 报告内容取决于研究主题与流水线实际产出，可能与人工审阅结果存在差异。
 
@@ -358,12 +358,12 @@ def _build_discovery_tex(inputs: dict[str, Any]) -> str:
 \titleformat{\section}{\large\bfseries\color{blue!60!black}}{\thesection}{0.6em}{}
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small SciFinder-Agent 构效分析报告}
+\fancyhead[L]{\small Traily 研迹 · 构效分析报告}
 \fancyhead[R]{\small """ + _escape_tex(_today()) + r"""}
 \fancyfoot[C]{\thepage}
 
 \title{\textbf{""" + topic + r"""} \\[0.3em] \large 构效关系发现分析报告（自动生成）}
-\author{SciFinder-Agent Team \\ \small \texttt{scifinder-agent@github.com}}
+\author{Traily 研迹 \\ \small 由本地项目数据自动生成}
 \date{\today}
 
 \begin{document}
@@ -561,7 +561,7 @@ def build_discovery_report(project_id: str, output_dir: Path | None = None) -> d
 
 
 def main():
-    ap = argparse.ArgumentParser(description="SciFinder-Agent LaTeX 报告生成器")
+    ap = argparse.ArgumentParser(description="Traily 研迹 LaTeX 报告生成器")
     sub = ap.add_subparsers(dest="kind", required=True)
 
     for kind in ("research", "discovery", "both"):

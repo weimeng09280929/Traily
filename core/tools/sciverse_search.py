@@ -1,6 +1,6 @@
 """Sciverse 科学智能数据库 API 检索工具。
 
-赛题（GOAI 赛道三·方向三）明确推荐使用 Sciverse：
+Sciverse 提供带引用关系的智能检索，适合做文献溯源：
 - 465M knowledge records, 28.32M AI-Ready full texts
 - 5 RESTful APIs: agentic-search / meta-search / content / resource / meta-catalog
 - 支持 MCP/Skill 接入，调用记录天然构成可审计证据链

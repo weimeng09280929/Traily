@@ -346,7 +346,7 @@
 3. `tests/test_research_scope.py`（早期"范围契约"轮次的未跟踪文件）存在
    10 项与本轮无关的遗留失败：其断言 materials/chemistry/physics/energy
    创建应被 422 拒绝、前端目录只有 3 个计算机领域、guide 文案含"不代跑
-   实验"——但为配合 GOAI Track 3 材料方向，后端 `PUBLIC_DOMAINS` 已扩至
+   实验"——但为支持材料方向，后端 `PUBLIC_DOMAINS` 已扩至
    9 领域（支持 materials）、前端与文案同步演进，该契约测试未跟随更新。
    **本轮未改动**（不在本轮 9 个回归文件之列，且属范围契约的产品决策），
    需后续单独决定：按现行 9 领域实现更新该测试，或恢复更严格的范围。

@@ -4,11 +4,11 @@
 - arxiv_search: arxiv API 检索（research 阶段真实文献抓取）
 - text_split: 文本切分（PaperIngestAgent chunk 化）
 - semantic_scholar: Semantic Scholar API 检索（补充 arxiv 之外的引用图谱）
-- sciverse_search: Sciverse 科学智能数据库（赛题推荐，证据片段级检索）
+- sciverse_search: Sciverse 科学智能数据库（证据片段级检索）
 - code_runner: 沙盒代码运行（experiment 阶段执行 LLM 生成的代码）
 - materials_search: 构效关系搜索（路线 A：MCTS + 文献代理模型 + LLM 融合）
-- materials_project: Materials Project API 交叉验证（赛题路线 A 公开数据库交叉验证要求）
-- data_provenance: 外部数据源 / API 的元信息登记（赛题 §5.3 合规披露支撑）
+- materials_project: Materials Project API 交叉验证（公开数据库交叉验证）
+- data_provenance: 外部数据源 / API 的元信息登记（依赖与许可证披露）
 """
 from __future__ import annotations
 

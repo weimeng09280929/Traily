@@ -339,7 +339,7 @@
 <rect fill="#ffffff" stroke="#33aa77" x="849" y="995" width="253" height="56" rx="3.795" ry="4.8"/>
 <text fill="#1a1a2e" font-size="9" font-weight="600" text-anchor="middle" x="975" y="1012"><tspan>Claim / Idea / Gap</tspan></text>
 <text fill="#666" font-size="9" text-anchor="middle" x="975" y="1026"><tspan>结构化实体</tspan></text>
-<text fill="#666" font-size="9" text-anchor="middle" x="975" y="1038"><tspan>赛题要求</tspan></text>
+<text fill="#666" font-size="9" text-anchor="middle" x="975" y="1038"><tspan>结构化要求</tspan></text>
 <rect fill="#ffffff" stroke="#33aa77" x="1112" y="995" width="253" height="56" rx="3.795" ry="4.8"/>
 <text fill="#1a1a2e" font-size="11" font-weight="600" text-anchor="middle" x="1238" y="1012"><tspan>Conflict</tspan></text>
 <text fill="#666" font-size="9" text-anchor="middle" x="1238" y="1026"><tspan>结构化冲突实体</tspan></text>
@@ -388,7 +388,7 @@
 
 <!-- ===== 7. SYSTEM METRICS PANEL ===== -->
 <rect fill="#f5f0ff" stroke="#7a4cb8" x="40" y="1215" width="1620" height="80" ry="8"/>
-<text fill="#1a1a2e" font-size="13" font-weight="600" x="60" y="1233"><tspan>⑦ 系统级指标面板 · System Metrics Panel（赛题 §4.2 强支撑 · 9 类指标自动聚合）</tspan></text>
+<text fill="#1a1a2e" font-size="13" font-weight="600" x="60" y="1233"><tspan>⑦ 系统级指标面板 · System Metrics Panel（9 类指标自动聚合）</tspan></text>
 <rect fill="#ffffff" stroke="#7a4cb8" x="60" y="1243" width="165" height="44" rx="4.95" ry="4.84"/>
 <text fill="#1a1a2e" font-size="10" font-weight="600" text-anchor="middle" x="142" y="1260"><tspan>节点完成率</tspan></text>
 <text fill="#666" font-size="8" text-anchor="middle" x="142" y="1277"><tspan>43 节点</tspan></text>

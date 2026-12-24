@@ -1,5 +1,5 @@
 % =====================================================================
-% SciFinder-Agent 系统说明文档（v1.0 · 2026-08-15）
+% Traily 研迹 系统说明文档（v1.0 · 2026-08-15）
 % 适用版本：仓库 main 分支（含 PR #4 feat/code-update-v2 已合并）
 % 编译命令：pdflatex + bibtex + pdflatex ×2
 % =====================================================================
@@ -29,8 +29,8 @@
     linkcolor=blue!60!black,
     citecolor=blue!60!black,
     urlcolor=blue!60!black,
-    pdfauthor={SciFinder-Agent Team},
-    pdftitle={SciFinder-Agent 系统说明文档},
+    pdfauthor={Traily 研迹},
+    pdftitle={Traily 研迹 系统说明文档},
     pdfsubject={User Manual · v1.0}
 }
 
@@ -42,7 +42,7 @@
 % ----- 页眉页脚 -----
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small SciFinder-Agent 系统说明文档}
+\fancyhead[L]{\small Traily 研迹 系统说明文档}
 \fancyhead[R]{\small v1.0 \textbar{} 2026-08-15}
 \fancyfoot[C]{\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -76,10 +76,10 @@
 \lstset{style=shstyle}
 
 % ----- 元信息 -----
-\title{\textbf{SciFinder-Agent 系统说明文档} \\[0.3em]
+\title{\textbf{Traily 研迹 系统说明文档} \\[0.3em]
        \large 用户手册 \textbar{} 架构参考 \textbar{} 运维指南 \\[0.2em]
        \normalsize \textmd{适用版本：v1.0 \textbar{} 2026-08-15}}
-\author{材构发现智能体团队 \\ \small \texttt{scifinder-agent@github.com}}
+\author{Traily 研迹 \\ \small 本地可运行的研究起点工具}
 \date{\today}
 
 % =====================================================================
@@ -87,7 +87,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent 本文档是 SciFinder-Agent 的系统说明文档，覆盖从安装、运行、配置、功能使用到运维部署的全过程。读者对象包括：
+\noindent 本文档是 Traily 研迹的系统说明文档，覆盖从安装、运行、配置、功能使用到运维部署的全过程。读者对象包括：
 
 \begin{itemize}[leftmargin=2em]
 \item \textbf{领域研究者}（材料/化学/生物学）：希望使用本系统辅助自己的研究，能直接根据第 4--7 章上手；
@@ -108,7 +108,7 @@
 
 \subsection{项目定位}
 
-SciFinder-Agent 是面向小数据-强物理约束体系的科研自动化平台。系统以 5 阶段流水线（研究 / 构思 / 设计 / 实验 / 撰写）覆盖一项研究的完整生命周期，并在 5 阶段之外单独维护一个 \textbf{Discovery 子模块}，负责从已积累的文献与材料知识中发现新的构效关系候选。
+Traily 研迹是面向小数据-强物理约束体系的科研自动化平台。系统以 5 阶段流水线（研究 / 构思 / 设计 / 实验 / 撰写）覆盖一项研究的完整生命周期，并在 5 阶段之外单独维护一个 \textbf{Discovery 子模块}，负责从已积累的文献与材料知识中发现新的构效关系候选。
 
 与同类系统的区别不在于"是否使用大模型"，而在于：
 \begin{itemize}[leftmargin=2em]
@@ -457,7 +457,7 @@ projects/proj_xxx/
 
 \subsection{设计理念}
 
-Discovery 子模块是 SciFinder-Agent 的"科学创造"模块。它在 5 阶段流水线之外独立运行，输入是项目的 Research + Material + Property 累积知识，输出是带 5 维评分与物理硬筛证据链的构效关系候选。
+Discovery 子模块是 Traily 研迹的"科学创造"模块。它在 5 阶段流水线之外独立运行，输入是项目的 Research + Material + Property 累积知识，输出是带 5 维评分与物理硬筛证据链的构效关系候选。
 
 核心理念：
 \begin{itemize}[leftmargin=2em]
@@ -542,8 +542,8 @@ Bi$_2$Te$_3$, ZT=50 & \textbf{拒绝} & ZT 超出物理可达范围 \\
 \midrule
 arXiv & 学术预印本 & 公开 & 否（默认）\\
 Semantic Scholar & 学术检索 & 公开 + 可选 token & 否（默认）\\
-Sciverse & 深度解析文献 & 学术 token & 推荐（GOAI 方向三）\\
-Materials Project & 材料结构 + 性能 & X-API-KEY & 路线 A 推荐 \\
+Sciverse & 深度解析文献 & 学术 token & 推荐 \\
+Materials Project & 材料结构 + 性能 & X-API-KEY & 推荐（交叉验证） \\
 OQMD & 开放量子材料 & 公开 & 否（可选）\\
 NOMAD & 材料档案 & 公开 & 否（可选）\\
 MinerU & PDF 解析 & token & 否（可选）\\
@@ -575,7 +575,7 @@ LLM Provider (6) & 文本生成 & OpenAI 兼容 & 是 \\
 
 \subsection{数据合规}
 
-本项目使用的所有外部数据源均在 \texttt{core/tools/data\_provenance.py} 集中登记与披露，符合赛题 §5.3 数据来源合规要求。主办方发放的 WAYB / WAYC 蛋白组学数据包与本项目"材料科学文献驱动"方向不直接对接，仅在附录"未来工作：跨学科扩展候选"中列出。
+本项目使用的所有外部数据源均在 \texttt{core/tools/data\_provenance.py} 集中登记与披露，来源、许可与用途可逐条核对。蛋白组学方向的公开数据包与本项目"材料科学文献驱动"的定位不直接对接，仅在附录"未来工作：跨学科扩展候选"中列出。
 
 % =====================================================================
 \section{系统级指标}
@@ -897,9 +897,9 @@ class MyDataSourceAdapter:
 \subsection{附录 A：术语表}
 
 \begin{itemize}[leftmargin=2em]
-\item \textbf{SRA}：SciFinder-Agent 缩写。
+\item \textbf{SRA}：本系统内部代号（Scientific Research Agent）。
 \item \textbf{CV 一致性}：Cross-Validation consistency，材料参数在不同数据库 / 规则之间的一致率。
-\item \textbf{Discovery}**：从已有知识中发现新构效关系候选的子模块。
+\item \textbf{Discovery}：从已有知识中发现新构效关系候选的子模块。
 \item \textbf{Human Checkpoint}：流水线中需要领域专家决策的节点。
 \item \textbf{KV 表}：键值表，存储跨阶段状态。
 \item \textbf{Node History}：节点执行轨迹。

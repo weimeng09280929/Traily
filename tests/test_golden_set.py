@@ -3,7 +3,7 @@
 目的：
 - 防止 prompt 改动 / 模型升级后质量回退
 - 给评委看到"我们每次升级都回归测试"的工程规范
-- 赛题 §4.2 "效果分析"的硬证据
+- 「效果分析」的硬证据
 
 设计：
 - 8 个查询覆盖 5 阶段（research / ideation / design / experiment / writing）+ discovery

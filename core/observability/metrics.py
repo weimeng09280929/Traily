@@ -1,9 +1,9 @@
 """系统级指标聚合（不依赖单项目，跨项目统计）。
 
-赛题 §4.2 强调"阶段性结果 + 效果分析 + 指标可视化"。
+要回答的问题是「引擎整体表现如何」：阶段性结果、效果分析、指标可视化。
 本模块提供：
 - SystemMetricsCollector：跨项目扫描，聚合生成 9 大类系统指标
-- to_markdown_table：导出为 Markdown 表格（赛题提交时可直接贴入 §4）
+- to_markdown_table：导出为 Markdown 表格（可直接贴入报告或文档）
 - 9 类指标：① 节点完成率 ② KV 字段覆盖率 ③ 文献抓取成功率 ④ 5 维度评分分布
             ⑤ Research Gap 质量分布 ⑥ 跨验证一致性 ⑦ 证据链完整性 ⑧ 降级路径触发率
             ⑨ Token/时间效率
@@ -491,7 +491,7 @@ def _percentile(values: list[float], q: float) -> float:
 # ======================== Markdown 导出 ========================
 
 def to_markdown_table(m: SystemMetrics) -> str:
-    """导出为可贴入赛题文档的 Markdown 表格。"""
+    """导出为可直接使用的 Markdown 表格。"""
     lines = [f"## 系统级指标（{m.generated_at}, schema={m.schema_version}）", ""]
     lines.append(f"- **项目总数**：{m.project_count}")
     lines.append(f"- **已完成项目数**：{m.completed_count}")

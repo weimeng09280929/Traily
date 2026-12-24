@@ -1,4 +1,4 @@
-"""OQMD（开放量子材料数据库）API 客户端封装（赛题三·方向三·路线 A 加分项）。
+"""OQMD（开放量子材料数据库）API 客户端封装。
 
 OQMD（Open Quantum Materials Database）提供 DFT 计算的材料形成焓、带隙等数据，
 用于交叉验证材料科学发现。可通过 REST API 查询。
@@ -8,7 +8,7 @@ OQMD（Open Quantum Materials Database）提供 DFT 计算的材料形成焓、�
 - fallback：使用内置材料常识表（含常见热电/电池/催化材料的已知物理范围）
 - unavailable：API 不可用且无 token
 
-赛题路线 A 明确要求「鼓励与 Materials Project、OQMD、NOMAD 等公开数据库交叉验证」，
+交叉验证需要多个独立数据源：单一数据库的条目缺失或错误无法自证，
 本模块为该要求提供 OQMD 接入。
 
 使用示例：

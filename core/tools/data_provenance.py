@@ -1,11 +1,11 @@
-"""数据源合规登记（赛题 §5.3 依赖、数据来源与合规披露 支撑模块）。
+"""数据源合规登记：开源依赖、商业服务、外部数据来源与许可证。
 
 目的：
 - 把系统中使用的所有外部数据源 / API / 商业服务的元信息集中登记
 - 为方案文档 §5.3「合规披露」与前端 dashboard「数据源合规性」卡片提供单一事实来源
 - 保持纯只读（无网络请求、无副作用）：仅返回登记的元数据，便于离线审阅与复现声明
 
-字段含义（对应赛题"开源依赖、商业服务、外部数据来源、许可证与关键版本"要求）：
+字段含义：
 - name: 数据源名称（中文）
 - category: 数据类别（paper_db / material_db / retrieval_api / parser / model_runtime）
 - url: 官方地址
@@ -52,7 +52,7 @@ DATA_SOURCES: list[dict] = [
     {
         "name": "Sciverse",
         "category": "retrieval_api",
-        "url": "https://www.sciverse.com/ （赛题推荐智能检索数据库）",
+        "url": "https://www.sciverse.com/",
         "license": "需 SCIVERSE_API_TOKEN，凭 token 学术使用",
         "access": "需要 token",
         "env_key": "SCIVERSE_API_TOKEN",
@@ -60,7 +60,7 @@ DATA_SOURCES: list[dict] = [
         "required": False,
         "fallback": "无 token / 不可用时跳过，evidence_chain 仅来自 arxiv + S2",
     },
-    # ----- 材料数据库（赛题路线 A 硬要求）-----
+    # ----- 材料数据库 -----
     {
         "name": "Materials Project",
         "category": "material_db",

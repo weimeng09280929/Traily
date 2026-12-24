@@ -4,7 +4,7 @@
 1. 架构质量（validate_arch）
 2. 端到端流水线（validate_pipeline）
 3. 产出质量（validate_outputs）
-4. 赛题三·方向三评分项覆盖（validate_competition）
+4. 架构与接口完整性检查
 5. Web API 接口完整性（validate_api）
 
 输出：
@@ -73,7 +73,6 @@ VALIDATORS = [
     ("架构质量", "validate_arch"),
     ("流水线", "validate_pipeline"),
     ("产出质量", "validate_outputs"),
-    ("历史赛题检查（非获奖预测）", "validate_competition"),
     ("API 接口", "validate_api"),
 ]
 

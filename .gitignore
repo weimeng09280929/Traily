@@ -47,7 +47,7 @@ realrun*.txt
 run_log.txt
 _test_api.py
 
-#赛题说明
+# 历史竞赛资料（本地文件，不入库）
 赛题三说明.pdf
 赛题三_全文.txt
 赛题三_提取.txt
@@ -135,3 +135,6 @@ docs/**/*
 _gap_page.png
 _hyp_score_page.png
 赛道三：前沿探索AI for Research 参赛手册.pdf
+
+# 独立的小工具试验仓库（自带 .git，与主仓库无关，不纳入）
+REMIND-release/
