@@ -251,7 +251,69 @@
                 },
             }));
         });
+
+        // LaTeX 编译版报告：与上面的「直接导出」区别在于它会真的跑一遍
+        // pdflatex（两遍 + bibtex），排版带页码、目录和参考文献编号，
+        // 适合直接交给评审看。.tex 源码也给出来，方便自己再改。
+        // 合并时这段来自另一支线（远端 main 的 LaTeX 支持），入口原本挂在
+        // 侧栏；feat 已把侧栏下载区收进对话头部，所以这里接到下载栏。
+        bar.appendChild(el("span", { class: "download-bar-divider" }));
+        bar.appendChild(el("span", { class: "download-bar-label" }, "LaTeX："));
+        [
+            { kind: "research", ext: "pdf", label: "调研报告 PDF" },
+            { kind: "research", ext: "tex", label: "调研 .tex" },
+            { kind: "discovery", ext: "pdf", label: "构效报告 PDF" },
+            { kind: "discovery", ext: "tex", label: "构效 .tex" },
+        ].forEach(it => {
+            bar.appendChild(el("button", {
+                class: "btn btn-secondary btn-sm",
+                text: it.label,
+                title: "点击后先编译再下载",
+                onclick: () => downloadLatexReport(it.kind, it.ext),
+            }));
+        });
         return bar;
+    }
+
+    /* 编译并下载 LaTeX 报告。
+     *
+     * 分两步而不是直接 GET 文件：报告是按需编译的，服务端只有在收到 POST
+     * 之后才会跑 pdflatex 落盘。直接下载一个没生成过的文件只会拿到 404，
+     * 所以这里必须「先生成，再取文件」。
+     *
+     * 失败原因要原样透传：最常见的失败是运行环境没装 TeX 发行版，
+     * 把 "pdflatex not found" 这类原文抛给用户，比一句「下载失败」有用得多。
+     */
+    async function downloadLatexReport(kind, ext) {
+        if (!state.currentProjectId) {
+            showToast("请先选择项目", "error");
+            return;
+        }
+        const pid = state.currentProjectId;
+        showToast(`正在编译 ${kind} 报告（${ext.toUpperCase()}）…`, "info");
+        try {
+            const gen = await api("POST", `/api/projects/${pid}/latex-report/${kind}`);
+            if (gen && gen.error) {
+                showToast(`编译失败：${gen.error}`, "error");
+                return;
+            }
+            const resp = await fetch(`${SRA_API_BASE}/api/projects/${pid}/download/${kind}-latex-report.${ext}`);
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                throw new Error(err.detail || `HTTP ${resp.status}`);
+            }
+            const blob = await resp.blob();
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `${kind}-latex-report.${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(a.href);
+            showToast(`已下载 ${kind} 报告 ${ext.toUpperCase()}`, "success");
+        } catch (e) {
+            showToast(`下载失败：${e.message || e}`, "error");
+        }
     }
 
     // Legacy callers may still request a refresh; downloads now live in the
@@ -858,10 +920,6 @@
             }).catch(()=>{}); // 项目管理区域会显示详细读取错误，不把未知记录数写成零。
             const more=el("details",{class:"card overview-more"},el("summary",{},"更多操作、数据来源与文件下载"));
             renderDashboardDataSources(more);
-            // 系统级指标（跨项目聚合）收在「更多」里而不是放首屏：
-            // 这些数字衡量的是引擎整体表现，不是用户此刻要做的事。
-            // 函数定义来自 main 分支，调用点在新版总览重构时被漏掉了，这里补回。
-            renderDashboardSystemMetrics(more);
             more.appendChild(renderDashboardActions(data));
             content.appendChild(more);
         } catch (e) {
@@ -1238,159 +1296,6 @@
                         "数据源列表加载失败：" + (e.message || e)));
                 }
             });
-    }
-
-    // ===== 系统级指标卡片（赛题 §4.2 阶段性结果 + 效果分析 + 指标可视化） =====
-    function renderDashboardSystemMetrics(container) {
-        const card = el("div", { class: "card" }, [
-            el("div", { class: "card-title" }, [
-                "系统级指标（赛题 §4.2）",
-                el("span", { class: "card-sub muted small" }, "9 类指标聚合 / 跨项目 / 可下载"),
-            ]),
-            el("div", { class: "card-sub muted" }, [
-                "数据来自 ",
-                el("a", { href: "/api/metrics/system", target: "_blank", class: "link" }, "/api/metrics/system"),
-                "；Markdown 导出见 ",
-                el("a", { href: "/api/metrics/system/markdown", target: "_blank", class: "link" }, "/api/metrics/system/markdown"),
-                "。Golden Set 8 个固定查询回归测试见 ",
-                el("code", {}, "tests/test_golden_set.py"),
-                "。",
-            ]),
-            el("div", { id: "sys-metrics-summary" }, [el("div", { class: "muted small" }, "加载中...")]),
-            el("div", { id: "sys-metrics-detail" }, []),
-        ]);
-        container.appendChild(card);
-
-        fetch("/api/metrics/system")
-            .then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))
-            .then(payload => {
-                const sumEl = document.getElementById("sys-metrics-summary");
-                const detailEl = document.getElementById("sys-metrics-detail");
-                if (sumEl) {
-                    clear(sumEl);
-                    sumEl.appendChild(el("div", { class: "summary-stats" }, [
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.project_count || 0) }),
-                            el("div", { class: "summary-stat-label" }, "项目总数"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.completed_count || 0) }),
-                            el("div", { class: "summary-stat-label" }, "已完成"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.failed_count || 0) }),
-                            el("div", { class: "summary-stat-label" }, "失败"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.total_papers || 0) }),
-                            el("div", { class: "summary-stat-label" }, "论文"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.total_ideas || 0) }),
-                            el("div", { class: "summary-stat-label" }, "Ideas"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.total_claims || 0) }),
-                            el("div", { class: "summary-stat-label" }, "Claims"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.total_gaps || 0) }),
-                            el("div", { class: "summary-stat-label" }, "Gaps"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value", text: String(payload.total_evidence_entries || 0) }),
-                            el("div", { class: "summary-stat-label" }, "证据条目"),
-                        ]),
-                        el("div", { class: "summary-stat" }, [
-                            el("div", { class: "summary-stat-value small", text:
-                                (payload.efficiency && payload.efficiency.avg_duration_seconds != null)
-                                    ? payload.efficiency.avg_duration_seconds.toFixed(1) + "s"
-                                    : "—" }),
-                            el("div", { class: "summary-stat-label" }, "平均耗时"),
-                        ]),
-                    ]));
-                }
-                if (!detailEl) return;
-                clear(detailEl);
-
-                // 9 类指标概览
-                const sections = [];
-
-                // 1. 节点完成率（Top 5 + Bottom 5）
-                if (payload.node_completion && Object.keys(payload.node_completion).length) {
-                    const entries = Object.entries(payload.node_completion).sort((a, b) => b[1] - a[1]);
-                    const top = entries.slice(0, 5);
-                    const bottom = entries.slice(-5).reverse();
-                    sections.push(el("div", { class: "sys-metric-section" }, [
-                        el("div", { class: "sys-metric-title" }, "① 节点完成率"),
-                        el("div", { class: "small muted" }, `共 ${entries.length} 个节点参与统计`),
-                        renderBarGroup("Top 5", top),
-                        renderBarGroup("Bottom 5", bottom),
-                    ]));
-                }
-
-                // 4. 5 维度评分分布
-                if (payload.reliability_dims && Object.keys(payload.reliability_dims).length) {
-                    const dimEntries = Object.entries(payload.reliability_dims);
-                    sections.push(el("div", { class: "sys-metric-section" }, [
-                        el("div", { class: "sys-metric-title" }, "④ 5 维度可信度评分（中位数）"),
-                        renderBarGroup(
-                            "5 维度",
-                            dimEntries.map(([k, v]) => [k, v.median || 0]),
-                        ),
-                    ]));
-                }
-
-                // 7. 证据链（按阶段）
-                if (payload.evidence_chain && Object.keys(payload.evidence_chain).length) {
-                    const ev = Object.entries(payload.evidence_chain).sort((a, b) => b[1] - a[1]);
-                    sections.push(el("div", { class: "sys-metric-section" }, [
-                        el("div", { class: "sys-metric-title" }, "⑦ 证据链（按阶段落库条目数）"),
-                        renderBarGroup("阶段", ev),
-                    ]));
-                }
-
-                // 9. 效率
-                if (payload.efficiency && Object.keys(payload.efficiency).length) {
-                    const ef = Object.entries(payload.efficiency).map(([k, v]) => [k, v]);
-                    sections.push(el("div", { class: "sys-metric-section" }, [
-                        el("div", { class: "sys-metric-title" }, "⑨ 流水线效率"),
-                        el("ul", { class: "small" },
-                            ef.map(([k, v]) =>
-                                el("li", {}, k + ": " + (typeof v === "number" ? v.toFixed(1) : v))
-                            )
-                        ),
-                    ]));
-                }
-
-                sections.forEach(s => detailEl.appendChild(s));
-            })
-            .catch(e => {
-                const sumEl = document.getElementById("sys-metrics-summary");
-                if (sumEl) {
-                    clear(sumEl);
-                    sumEl.appendChild(el("div", { class: "error small" },
-                        "系统指标加载失败：" + (e.message || e)));
-                }
-            });
-    }
-
-    function renderBarGroup(title, entries) {
-        const wrap = el("div", { class: "sys-bar-group" });
-        entries.forEach(([label, value]) => {
-            const row = el("div", { class: "sys-bar-row" });
-            const v = Math.max(0, Math.min(1, Number(value) || 0));
-            row.appendChild(el("div", { class: "sys-bar-label small" }, label));
-            row.appendChild(el("div", { class: "sys-bar-track" }, [
-                el("div", {
-                    class: "sys-bar-fill",
-                    style: `width: ${(v * 100).toFixed(1)}%`,
-                }),
-            ]));
-            row.appendChild(el("div", { class: "sys-bar-value small" }, (v * 100).toFixed(1) + "%"));
-            wrap.appendChild(row);
-        });
-        return wrap;
     }
 
     function renderDashboardActions(data) {

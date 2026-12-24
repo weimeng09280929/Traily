@@ -3341,43 +3341,6 @@ def _build_research_report_md(report: dict, store: Optional[KnowledgeStore] = No
     return "\n".join(lines)
 
 
-def _build_research_conflicts_md(store: KnowledgeStore) -> str:
-    """从 research_conflicts 表导出冲突结论 Markdown。
-
-    之前这部分内容未纳入报告导出，导致下游用户看不到 CrossValidateAgent
-    落库的冲突实体；现通过此函数补全。
-    """
-    md = "## 冲突结论（结构化实体）\n\n"
-    conflicts = store.list_research_conflicts(limit=200)
-    if not conflicts:
-        md += "_（无落库冲突实体 — CrossValidateAgent 未产出 research_conflict）_\n\n"
-        return md
-
-    for c in conflicts:
-        md += f"### 冲突 #{c.conflict_id}\n\n"
-        if c.subquery:
-            md += f"**关联子问题**: {c.subquery}\n\n"
-        if c.claim:
-            md += f"**冲突陈述**: {c.claim}\n\n"
-        if c.confidence:
-            md += f"**综合置信度**: {c.confidence:.2f}\n\n"
-        if c.sources:
-            md += "**立场证据**:\n"
-            for src in c.sources:
-                stance = src.get("stance", "?")
-                pid = src.get("paper_id", "?")
-                title = src.get("title", "")
-                md += f"- `{stance}` **{pid}**"
-                if title:
-                    md += f" — {title}"
-                md += "\n"
-            md += "\n"
-        if c.resolution:
-            md += f"**处置建议**: {c.resolution}\n\n"
-        md += "---\n\n"
-    return md
-
-
 def _make_download(content: str, filename: str, media_type: str, fmt: str = "md") -> Response:
     """构造文件下载响应。"""
     return Response(
@@ -3544,12 +3507,6 @@ def _build_full_report_md(store: KnowledgeStore, project_id: str) -> str:
     if report:
         parts.append("---\n\n# 第一部分：文献调研\n\n")
         parts.append(_build_research_report_md(report, store))
-
-    # 1.1 补充：research_conflicts 表中的冲突结论（修复导出遗漏）
-    conflict_md = _build_research_conflicts_md(store)
-    if "无落库冲突实体" not in conflict_md:
-        parts.append("---\n\n## 附录：结构化冲突结论\n\n")
-        parts.append(conflict_md)
 
     # 2. 研究思路
     ideas = store.list_ideas()
@@ -5744,10 +5701,87 @@ def index() -> FileResponse:
     )
 
 
+# =========================================================================
+# LaTeX / PDF 报告生成与下载
+# -------------------------------------------------------------------------
+# 调研报告与构效分析报告由 tools/latex_report.py 编译（pdflatex + bibtex ×2），
+# 落盘到 projects/{id}/artifacts/latex/{kind}/，再由下列端点暴露给前端下载。
+#
+# 为什么走 LaTeX 而不是直接拼 Markdown：这两份报告要交给评审或导师看，
+# 需要页码、目录、参考文献编号这类排版要素，而这些都是 LaTeX 的默认行为。
+# 生成失败一律回 500 并把原因带出去——最常见的失败是机器上没装 TeX 发行版，
+# 把「pdflatex not found」原样反馈给用户，比一句「生成失败」有用得多。
+# =========================================================================
+
+
+@app.post("/api/projects/{project_id}/latex-report/{kind}")
+def generate_latex_report(project_id: str, kind: str) -> dict:
+    """生成 LaTeX/PDF 报告（kind: research / discovery / both）。"""
+    _require_project(project_id)
+    if kind not in ("research", "discovery", "both"):
+        raise HTTPException(status_code=400, detail="kind 必须为 research/discovery/both")
+
+    try:
+        from tools.latex_report import build_research_report, build_discovery_report
+    except ImportError as e:
+        raise HTTPException(status_code=500, detail=f"无法导入报告生成器：{e}")
+
+    try:
+        if kind == "research":
+            res = build_research_report(project_id)
+            return {"project_id": project_id, "kind": kind, **res}
+        elif kind == "discovery":
+            res = build_discovery_report(project_id)
+            return {"project_id": project_id, "kind": kind, **res}
+        else:
+            r1 = build_research_report(project_id)
+            r2 = build_discovery_report(project_id)
+            return {"project_id": project_id, "kind": kind, "research": r1, "discovery": r2}
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"生成报告失败：{e}")
+
+
+def _latex_report_path(project_id: str, kind: str, ext: str) -> Path:
+    """返回项目级 LaTeX 报告路径（调用方负责判断是否存在）。"""
+    base = _CONFIG.paths.project_dir(project_id) / "artifacts" / "latex" / kind
+    if kind == "research":
+        return base / ("report.pdf" if ext == "pdf" else "report.tex")
+    return base / ("discover_report.pdf" if ext == "pdf" else "discover_report.tex")
+
+
+@app.get("/api/projects/{project_id}/download/{kind}-latex-report.{ext}")
+def download_latex_report(project_id: str, kind: str, ext: str) -> FileResponse:
+    """下载 LaTeX 报告（kind: research/discovery，ext: pdf/tex）。"""
+    _require_project(project_id)
+    if kind not in ("research", "discovery"):
+        raise HTTPException(status_code=400, detail="kind 必须为 research/discovery")
+    if ext not in ("pdf", "tex"):
+        raise HTTPException(status_code=400, detail="ext 必须为 pdf/tex")
+
+    path = _latex_report_path(project_id, kind, ext)
+    if not path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"{kind} 报告的 {ext.upper()} 尚未生成，请先调用 "
+                f"POST /api/projects/{project_id}/latex-report/{kind}"
+            ),
+        )
+
+    media_type = "application/pdf" if ext == "pdf" else "application/x-tex"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=path.name,
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
 @app.get("/api/data-sources")
 def list_data_sources() -> dict:
     """外部数据源合规登记。
-
     数据源元信息集中登记在 `core/tools/data_provenance.py`，
     本端点暴露给前端 dashboard 的"数据源合规性"卡片。
     """
@@ -5755,46 +5789,6 @@ def list_data_sources() -> dict:
     return {
         "sources": list_sources(),
         "summary": data_sources_summary(),
-    }
-
-
-# ============================================================
-# 系统级指标（跨项目聚合）
-# ============================================================
-
-
-@app.get("/api/metrics/system")
-def get_system_metrics() -> dict:
-    """跨项目系统级指标（9 类）。**仅管理员可读。**
-
-    必须限管理员的原因：它扫描 ``projects/`` 下**所有账号**的项目做聚合，
-    返回的不只是比例，还有 ``project_count`` / ``total_papers`` /
-    ``total_ideas`` 这类绝对数——那是全站用户的规模，不该被任何一个普通
-    用户看到。同一台机器上多个账号的项目彼此不可见，这里一聚合就穿透了。
-
-    输出 9 类：节点完成率 / KV 字段覆盖率 / 文献抓取成功率 / 5 维度评分分布 /
-    Gap 质量分布 / CV 一致性 / 证据链 / 降级触发率 / 流水线效率。
-    """
-    _require_admin()
-    from core.observability.metrics import SystemMetricsCollector
-    collector = SystemMetricsCollector(_CONFIG.paths.projects)
-    metrics = collector.collect()
-    # dataclass -> dict
-    from dataclasses import asdict
-    return asdict(metrics)
-
-
-@app.get("/api/metrics/system/markdown")
-def get_system_metrics_markdown() -> dict:
-    """导出系统指标为 Markdown（对外提交时直接贴）。**仅管理员可读。**"""
-    _require_admin()
-    from core.observability.metrics import SystemMetricsCollector, to_markdown_table
-    collector = SystemMetricsCollector(_CONFIG.paths.projects)
-    metrics = collector.collect()
-    return {
-        "markdown": to_markdown_table(metrics),
-        "generated_at": metrics.generated_at,
-        "schema_version": metrics.schema_version,
     }
 
 
