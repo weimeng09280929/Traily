@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from core.knowledge.schema import (
     Artifact,
@@ -26,6 +26,9 @@ from core.knowledge.schema import (
 )
 from core.knowledge.store import KnowledgeStore
 from core.knowledge.vector_store import EmbeddingFn, VectorStore
+
+if TYPE_CHECKING:  # 只为类型标注，避免把可选依赖带进导入链
+    from core.knowledge.rerank import Reranker
 
 
 @dataclass(frozen=True)
@@ -54,10 +57,14 @@ class Retriever:
         store: KnowledgeStore,
         vector_store: VectorStore,
         embedding_fn: EmbeddingFn,
+        reranker: Optional["Reranker"] = None,
     ):
         self._store = store
         self._vector_store = vector_store
         self._embedding_fn = embedding_fn
+        # 重排是可选增强：None 时行为与改造前逐字节一致，既有调用点和
+        # 离线用例都不受影响。传进来才多走一步精排。
+        self._reranker = reranker
 
     # ===== 文献语义检索 =====
 
@@ -66,18 +73,33 @@ class Retriever:
         query: str,
         top_k: int = 5,
         paper_id_filter: Optional[EntityId] = None,
+        rerank: bool = True,
     ) -> RetrievalResult:
-        """语义检索文献 chunk。返回 RetrievalResult（含关联实体）。"""
+        """语义检索文献 chunk。返回 RetrievalResult（含关联实体）。
+
+        配了 reranker 且 ``rerank=True`` 时，先按向量召回一个更大的候选池，
+        再用精排挑出最终的 ``top_k``。不配 reranker 就走原来的路径——
+        直接把向量检索的 top_k 交回去。
+        """
         # 查询向量化
         embeddings = self._embedding_fn([query])
         query_embedding = embeddings[0]
 
+        # 有重排时召回更多候选。稠密检索的排序在前几十名之后就不太可信，
+        # 若只召回 top_k 条再重排，等于让重排在一个已经漏掉正确答案的小池子里
+        # 挑，收益有限。放大到 3 倍、上限 30 条，是延迟和召回之间的折中。
+        reranker = self._reranker if rerank else None
+        recall_k = max(top_k, min(top_k * 3, 30)) if reranker is not None else top_k
+
         # 向量检索
         hits = self._vector_store.query(
             query_embedding=query_embedding,
-            top_k=top_k,
+            top_k=recall_k,
             paper_id_filter=paper_id_filter,
         )
+
+        if reranker is not None and len(hits) > 1:
+            hits = self._rerank_hits(query, hits, top_k)
 
         # 拼装 PaperChunk
         chunks: list[PaperChunk] = []
@@ -125,8 +147,22 @@ class Retriever:
             related_experiments=related_experiments,
         )
 
-    # ===== 溯源链查询 =====
+    def _rerank_hits(self, query: str, hits: list, top_k: int) -> list:
+        """用精排重排召回结果，失败时原样返回。
 
+        只对 chunk 正文做重排，不再带上论文标题——重排模型看的是「这段文字
+        回答不回答这个问题」，混进标题会让它偏向标题含关键词的片段，而这
+        恰恰是向量检索本来就偏好的东西，等于把同一个偏差叠加两遍。
+        """
+        documents = [hit.text or "" for hit in hits]
+        ranked = self._reranker.rerank(query, documents, top_n=top_k)
+        if not ranked:
+            # 上游失败或返回空，保留向量顺序——检索不能因为增强步骤挂掉。
+            return hits[:top_k]
+        ordered = [hits[item.index] for item in ranked[:top_k]]
+        return ordered
+
+    # ===== 溯源链查询 =====
     def trace_artifact_provenance(self, artifact_id: EntityId) -> dict[str, Any]:
         """追溯 Artifact 的完整溯源链。
 

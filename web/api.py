@@ -2161,6 +2161,10 @@ def preview_paper_pdf(project_id: str, paper_id: str, version: str | None = None
     path = local_original(paper, db.parent)
     if path is None:
         raise HTTPException(404, "尚无 PDF，可上传或关联")
+    # 这个接口内联渲染 PDF，只收 PDF 原件。Word/RTF 的原件用下载接口取，
+    # 这里如果放行，pdf.js 会拿到一段 zip 数据然后报一个看不懂的解析错。
+    if path.suffix.lower() != ".pdf":
+        raise HTTPException(415, "这份文献的原件不是 PDF，无法内联预览；请用下载取回原文件。")
     try:
         content = path.read_bytes()
     except FileNotFoundError:
@@ -2205,10 +2209,16 @@ def download_paper_pdf(project_id: str, paper_id: str):
             _CONFIG.paths.project_dir(project_id).resolve()
         ):
             raise HTTPException(404, "项目文件不存在")
+        # 本地原件不一定是 PDF：上传的 Word/RTF 也会存下来。硬写
+        # application/pdf 会让浏览器把 .docx 当 PDF 打开然后报错。
+        suffix = local_pdf.suffix.lower()
+        media = {".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                 ".rtf": "application/rtf", ".txt": "text/plain; charset=utf-8",
+                 ".md": "text/markdown; charset=utf-8"}.get(suffix, "application/pdf")
         return FileResponse(
             str(local_pdf),
-            media_type="application/pdf",
-            filename=f"{paper.paper_id}.pdf",
+            media_type=media,
+            filename=f"{paper.paper_id}{suffix or '.pdf'}",
         )
 
     return _fetch_paper_pdf(project_id, paper_id, paper, store)
@@ -3926,22 +3936,87 @@ def _draw_pdf_table(pdf: Any, font_name: str, header: list[str], rows: list[list
             "title": {"type": "string"}, "request_id": {"type": "string", "maxLength": 128}
         }}}}}})
 async def upload_paper(project_id: str, request: Request):
+    """上传一个或多个文献。
+
+    旧版只接受 1 个文件；现在前端是多选，所以这里按文件循环处理。
+    每个文件独立入库、独立失败：第 3 个文件解析失败不会让前 2 个回滚，
+    返回值里逐项列出成功与失败，前端据此提示。
+
+    zip 压缩包在这一层展开成成员，每个成员走和直接上传完全相同的链路——
+    这样论文身份、幂等指纹、解析失败处理都不用为压缩包写第二套。
+    """
     from core.workspace.uploads import UploadService, UploadError
     from starlette.concurrency import run_in_threadpool
     from web.bounded_uploads import receive_upload, read_bounded
+    from core.workspace.doc_extract import ExtractError, archive_members
     _require_project(project_id)
-    async with receive_upload(request) as (form, file):
-        raw = await read_bounded(file)
+    async with receive_upload(request) as (form, files):
         title = form.get("title")
-        rid = form.get("request_id") or uuid.uuid4().hex
-        filename = file.filename or "uploaded.txt"
-        try:
-            service = UploadService(_CONFIG.paths.project_db(project_id), project_id)
-            result = await run_in_threadpool(service.process, rid, filename, raw, title,
-                lambda capture, paper_id: _prepare_upload(project_id, raw, filename, title, capture, paper_id))
-            return JSONResponse(status_code=202 if result["status"] == "processing" else 200, content=result)
-        except UploadError as exc:
-            raise HTTPException(exc.code, detail=str(exc)) from exc
+        base_rid = form.get("request_id") or uuid.uuid4().hex
+        # 先把所有入参摊平成 (文件名, 字节, 来源说明)，zip 在这里解开。
+        jobs, failures = [], []
+        for file in files:
+            filename = file.filename or "uploaded.txt"
+            try:
+                raw = await read_bounded(file)
+            except HTTPException as exc:
+                failures.append({"filename": filename, "detail": exc.detail})
+                continue
+            if Path(filename).suffix.lower() == ".zip":
+                try:
+                    members, skipped = archive_members(raw, filename)
+                except ExtractError as exc:
+                    failures.append({"filename": filename, "detail": str(exc)})
+                    continue
+                if skipped:
+                    logger.info("压缩包 %s 跳过 %d 个条目", filename, len(skipped))
+                for member_name, member_raw in members:
+                    jobs.append((member_name, member_raw, f"{filename}/{member_name}"))
+            else:
+                jobs.append((filename, raw, filename))
+        if not jobs:
+            first = failures[0]["detail"] if failures else "压缩包里没有可导入的文献"
+            raise HTTPException(422, first)
+        results = []
+        for index, (filename, raw, origin) in enumerate(jobs):
+            try:
+                # 多文件共用一个 base_rid 时，每个文件必须派生独立编号，
+                # 否则第二个文件会被当成「同一 request_id 用于不同文件」而拒绝。
+                rid = base_rid if len(jobs) == 1 else f"{base_rid}-{index}"
+                service = UploadService(_CONFIG.paths.project_db(project_id), project_id)
+                result = await run_in_threadpool(
+                    service.process, rid, filename, raw, title,
+                    lambda capture, paper_id, _raw=raw, _name=filename:
+                        _prepare_upload(project_id, _raw, _name, title, capture, paper_id))
+                results.append({**result, "origin": origin})
+            except (UploadError, HTTPException) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                failures.append({"filename": origin, "detail": detail})
+        if not results:
+            first = failures[0]["detail"] if failures else "上传未成功"
+            raise HTTPException(422 if len(failures) == 1 else 400, first)
+        payload = {
+            "papers": results,
+            "failures": failures,
+            "message": _upload_message(results, failures),
+        }
+        if len(results) == 1 and not failures:
+            # 单文件保持与旧版完全一致的响应结构，避免前端/回执逻辑分叉。
+            single = {**results[0], **payload}
+            single["papers"] = results
+            return JSONResponse(status_code=202 if results[0].get("status") == "processing" else 200,
+                                content=single)
+        return JSONResponse(status_code=207, content=payload)
+
+
+def _upload_message(results, failures):
+    """一句能直接给用户看的汇总，不暴露内部异常类型。"""
+    done = len(results)
+    if not failures:
+        return f"已导入 {done} 个文献。"
+    names = "、".join(item["filename"] for item in failures[:3])
+    more = f" 等 {len(failures)} 个" if len(failures) > 3 else ""
+    return f"成功 {done} 个，{names}{more}未导入。"
 
 
 @app.get("/api/projects/{project_id}/upload-requests/{request_id}")
@@ -3973,30 +4048,40 @@ def _prepare_upload(project_id, raw, filename, title, store, paper_id):
 
 
 def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
-    """上传 PDF/文本文献，入库为 Paper 实体。
+    """上传一个文献文件，入库为 Paper 实体。
 
-    支持 .pdf / .txt / .md 文件。PDF 按现有解析能力提取片段，
-    txt/md 保存正文片段，开头节选不是论文摘要或全文核验。
+    支持 PDF / Word(.docx) / TXT / Markdown / CSV / RTF。
+    PDF 交给 MinerU（无 key 时降级 pypdf）提取结构化内容；其余格式统一走
+    doc_extract 转成纯文本再入库。无论哪种，开头节选都不是论文摘要或全文
+    核验，reading_scope 会如实说明实际可读范围。
     """
     _require_project(project_id)
     db = _CONFIG.paths.project_db(project_id)
     if not db.is_file():
         raise HTTPException(404, detail="项目数据库不存在，未创建空白数据替代历史项目")
     if filename != Path(filename).name or any(c in filename for c in ("/", "\\", ":")):
-        raise HTTPException(400, detail="文件名不能包含目录或路径，请重命名后上传")
+        raise HTTPException(400, detail="文件不能包含目录或路径，请重命名后上传")
     ext = Path(filename).suffix.lower()
-    if ext not in (".pdf", ".txt", ".md"):
-        raise HTTPException(400, detail=f"不支持的文件类型: {ext}")
+    from core.workspace.uploads import UPLOAD_SUFFIXES
+    if ext not in UPLOAD_SUFFIXES:
+        raise HTTPException(400, detail=f"不支持的文件类型: {ext or '无扩展名'}")
     if not raw:
         raise HTTPException(400, detail="文件为空，请选择包含正文的文件")
     text_content = ""
-    if ext in (".txt", ".md"):
+    if ext in (".txt", ".md", ".csv", ".docx", ".rtf"):
+        # 这些格式都能直接抽成纯文本；抽不出来就明确报错，不落一个空论文。
+        from core.workspace.doc_extract import ExtractError, extract_text
         try:
-            text_content = raw.decode("utf-8-sig")
-        except UnicodeDecodeError as exc:
-            raise HTTPException(400, detail="文本不是有效 UTF-8，请转换编码后重试") from exc
-        if not text_content.strip():
-            raise HTTPException(400, detail="文件没有可读取的正文")
+            text_content = extract_text(raw, filename)
+        except ExtractError as exc:
+            raise HTTPException(exc.code, detail=str(exc)) from exc
+    elif ext == ".doc":
+        # 老 .doc 是 OLE 二进制，没有可靠的纯 Python 解析器，猜出来的多是乱码。
+        from core.workspace.doc_extract import ExtractError, extract_text
+        try:
+            text_content = extract_text(raw, filename)
+        except ExtractError as exc:
+            raise HTTPException(exc.code, detail=str(exc)) from exc
     abstract = ""
     pdf_path = None
     parse_mode = "none"
@@ -4049,9 +4134,26 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
         except Exception:
             parse_error = "PDF 未能解析为可用正文"
 
-    elif ext in (".txt", ".md"):
-        parse_mode = "text"
+    elif text_content:
+        # Word / 纯文本 / RTF：正文已经抽好，开头节选只用于身份识别。
+        parse_mode = "text" if ext in (".txt", ".md", ".csv") else "docx"
         abstract = text_content[:5000]
+        # 把 Word/RTF 原件也存下来。不存的话 pdf_path 为空，「打开原文」
+        # 和「通读这篇论文」对这个文献就整个不可用——用户看不出为什么
+        # 别的论文能通读、Word 的不行。原件在，至少能下载回原文核对。
+        if ext in (".docx", ".rtf"):
+            project_root = _CONFIG.paths.project_dir(project_id).resolve()
+            upload_dir = project_root / "uploads"
+            if upload_dir.resolve().is_relative_to(project_root):
+                upload_dir.mkdir(parents=True, exist_ok=True)
+                original_path = upload_dir / (paper_id + "_" + filename)
+                pending = original_path.with_suffix(original_path.suffix + ".part")
+                with pending.open("wb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(pending, original_path)
+                pdf_path = original_path
 
     if ext == ".pdf" and (parse_error or not abstract.strip()):
         from io import BytesIO
@@ -4087,6 +4189,8 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
             "pages_without_text": getattr(mineru_doc, "parse_meta", {}).get("pages_without_text"),
             "reading_scope": (
                 "用户上传文本：已保存正文片段，展示为开头节选，不等于论文摘要或已核验全文"
+                if text_content and ext in (".txt", ".md", ".csv") else
+                "用户上传 Word/RTF：已抽出正文并按段落切片，表格按行拼接；未做版式还原"
                 if text_content else
                 "PDF 提取片段：未确认全文完整性" if abstract else "仅元信息；未读取正文"
             ),
@@ -4111,25 +4215,48 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
         logger.warning("上传证据链落库失败: %s", e)
 
     from core.knowledge import PaperChunk
-    from core.knowledge.paper_text import text_windows
-    if text_content:
-        segments = [(text_content, None)]
-    elif mineru_doc and mineru_doc.sections and parse_mode != "local":
-        # Local text-layer fallback gives one physical PDF page per section.
-        segments = [(sec.text, sec.page if parse_mode=="fallback" else None)
-                    for sec in mineru_doc.sections if sec.text and sec.text.strip()]
-    else:
-        segments = [(mineru_doc.full_text, None)] if mineru_doc else []
-    if not segments and mineru_doc and mineru_doc.full_text:
-        segments = [(mineru_doc.full_text, None)] if mineru_doc else []
-    if ext == ".pdf" and sum(len(part) for part,_ in segments)>2_000_000:
-        raise HTTPException(422, "PDF 提取正文超过 200 万字符，未入库，请分文件后重试。")
+    from core.knowledge.paper_text import section_chunks, text_windows
+
+    # 结构化切块优先。MinerU 已经把正文按「标题 / 段落 / 表格 / 公式」的
+    # 顺序解析出来了（``mineru_doc.blocks``），按结构切才能让章节标题落在
+    # 片段首行、让表格整块不被切开——这两件事直接决定「论文的方法怎样
+    # 工作」「表 2 比 BM25 高多少」这类问题能不能检索到东西。
+    #
+    # 没有块流时（纯文本上传、以及任何只返回 sections 的旧解析器/测试替身）
+    # 退回等长窗口，行为与改动前完全一致。
+    blocks = getattr(mineru_doc, "blocks", None) or []
     paper_chunks = []
-    for part,page in segments:
-        for start,end in text_windows(part,1600,180):
-            index=len(paper_chunks)
-            paper_chunks.append(PaperChunk(chunk_id=f"{paper_id}_c{index}",paper_id=paper_id,
-                                           chunk_index=index,text=part[start:end],page=page))
+    if blocks:
+        total_chars = sum(
+            len(block.get("text") or "") for block in blocks if isinstance(block, dict)
+        )
+        if ext == ".pdf" and total_chars > 2_000_000:
+            raise HTTPException(422, "PDF 提取正文超过 200 万字符，未入库，请分文件后重试。")
+        for piece, page, _heading in section_chunks(blocks):
+            # 章节名已经写进 piece 的首行（见 section_chunks），这里不再
+            # 单独存 —— PaperChunk 没有 section 字段，而检索侧读的就是首行。
+            index = len(paper_chunks)
+            paper_chunks.append(PaperChunk(
+                chunk_id=f"{paper_id}_c{index}", paper_id=paper_id,
+                chunk_index=index, text=piece, page=page))
+    else:
+        if text_content:
+            segments = [(text_content, None)]
+        elif mineru_doc and mineru_doc.sections and parse_mode != "local":
+            # Local text-layer fallback gives one physical PDF page per section.
+            segments = [(sec.text, sec.page if parse_mode=="fallback" else None)
+                        for sec in mineru_doc.sections if sec.text and sec.text.strip()]
+        else:
+            segments = [(mineru_doc.full_text, None)] if mineru_doc else []
+        if not segments and mineru_doc and mineru_doc.full_text:
+            segments = [(mineru_doc.full_text, None)] if mineru_doc else []
+        if ext == ".pdf" and sum(len(part) for part,_ in segments)>2_000_000:
+            raise HTTPException(422, "PDF 提取正文超过 200 万字符，未入库，请分文件后重试。")
+        for part,page in segments:
+            for start,end in text_windows(part,1600,180):
+                index=len(paper_chunks)
+                paper_chunks.append(PaperChunk(chunk_id=f"{paper_id}_c{index}",paper_id=paper_id,
+                                               chunk_index=index,text=part[start:end],page=page))
     store.save_paper_chunks(paper_chunks)
 
     return {
@@ -4154,7 +4281,11 @@ def _prepare_upload_content(project_id,raw,filename,title,store,paper_id):
 async def upload_topic(project_id: str, request: Request):
     from web.bounded_uploads import receive_upload, read_bounded
     state = _require_project(project_id)
-    async with receive_upload(request) as (form, file):
+    async with receive_upload(request) as (form, files):
+        # 主题描述是一个整体，多份会互相覆盖，所以这里只接受一个文件。
+        if len(files) != 1:
+            raise HTTPException(400, "主题描述请只选择一个文件；多份主题会互相覆盖。")
+        file = files[0]
         with RESOURCES.acquire():
             if Path(file.filename or "").suffix.lower() not in (".txt", ".md"):
                 raise HTTPException(400, "主题文件仅支持 .txt 或 .md")
@@ -5923,7 +6054,8 @@ def resource_limits():
     limits = RESOURCES.limits
     return {"heavy_per_user": limits.heavy_user, "heavy_global": limits.heavy_global,
             "upload_file_bytes": limits.file_bytes, "upload_request_bytes": limits.body_bytes,
-            "upload_max_files": 1, "upload_max_fields": 2, "upload_field_bytes": limits.field_bytes,
+            "upload_max_files": limits.file_count, "upload_max_fields": 2,
+            "upload_field_bytes": limits.field_bytes,
             "queue": False}
 
 

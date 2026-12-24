@@ -1759,7 +1759,7 @@
         const card = el("div", { class: "card" }, [
             el("div", { class: "card-title" }, papersOnly ? "导入已有文献" : "上传文献 / 主题文件"),
             el("p", { class: "muted small mb-12" },
-                papersOnly ? "支持 PDF、UTF-8 TXT/MD；只依据实际提取的片段讨论，解析失败不会冒充已阅读。" : "支持上传 PDF/TXT/MD 格式的文献（入库为 Paper 实体），或上传主题描述文件覆盖当前研究主题。"),
+                papersOnly ? "支持 PDF、Word(.docx)、TXT/MD、RTF，以及 zip 压缩包；可一次多选，最多 20 个。只依据实际提取的片段讨论，解析失败不会冒充已阅读。" : "支持一次上传多个文献（PDF / Word / TXT / MD / RTF / zip，最多 20 个），或上传主题描述文件覆盖当前研究主题。"),
         ]);
 
         const resourceHint = el("p", {class:"muted small",role:"status"});
@@ -1768,7 +1768,8 @@
         const paperSection = el("div", { class: "upload-section" }, [
             el("div", { class: "field-label" }, "上传文献"),
         ]);
-        const paperFile = el("input", { type: "file", accept: ".pdf,.txt,.md", class: "upload-input" });
+        const paperFile = el("input", { type: "file", accept: ".pdf,.docx,.doc,.txt,.md,.csv,.rtf,.zip", class: "upload-input", multiple: "" });
+        paperFile.multiple = true;
         const paperTitle = el("input", { type: "text", class: "input", placeholder: "文献标题（可选，默认用文件名）" });
         const paperBtn = el("button", { class: "btn btn-secondary btn-sm", text: "上传文献" });
         paperSection.appendChild(paperFile);
@@ -1800,30 +1801,41 @@
         paperSection.appendChild(uploadStatus);paperSection.appendChild(checkUpload);
 
         paperBtn.addEventListener("click", async () => {
-            if (!paperFile.files.length) {
+            const selectedFiles = [...paperFile.files];
+            if (!selectedFiles.length) {
                 showToast("请选择文件", "error");
                 return;
             }
+            // 多选一次提交：后端按文件逐个入库，一个失败不影响其它。
+            // title 只在单选时生效——多篇文献共用一个标题没有意义，
+            // 每篇的标题默认取各自文件名。
             const fd = new FormData();
-            fd.append("file", paperFile.files[0]);
-            if (paperTitle.value.trim()) {
-                fd.append("title", paperTitle.value.trim());
+            for (const f of selectedFiles) fd.append("file", f);
+            const sharedTitle = selectedFiles.length === 1 ? paperTitle.value.trim() : "";
+            if (sharedTitle) {
+                fd.append("title", sharedTitle);
             }
             paperBtn.disabled = true;
-            paperBtn.textContent = "上传中…";
+            paperBtn.textContent = `上传中…（${selectedFiles.length}）`;
             try {
-                await window.SRA_RESOURCES?.checkFile(paperFile.files[0]);
+                for (const f of selectedFiles) await window.SRA_RESOURCES?.checkFile(f);
                 const capabilities=await window.SRA_CONVERSATIONS?.capabilities();
                 if(!capabilities?.upload_request_identity){uploadStatus.textContent="当前后端尚未加载上传重试保护，请更新后端后再上传；本次未发送文件。";return;}
                 if(capabilities?.upload_request_identity){
-                    const selected=paperFile.files[0],digest=await crypto.subtle.digest("SHA-256",await selected.arrayBuffer());
-                    const signature=JSON.stringify([selected.name,paperTitle.value.trim(),Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("")]);
+                    // 幂等签名的口径要覆盖「这一批是哪些文件」：多选时把每个
+                    // 文件的名字与摘要都算进去，只换其中一张也会被识别为新的一批。
+                    const parts = [];
+                    for (const f of selectedFiles) {
+                        const digest = await crypto.subtle.digest("SHA-256", await f.arrayBuffer());
+                        parts.push([f.name, Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")]);
+                    }
+                    const signature=JSON.stringify([parts,sharedTitle]);
                     let pending=pendingUpload();
                     if(pending && pending.signature!==signature && !confirm("上次上传尚未核对，文件或标题已不同。是否明确开始一次新的上传？原请求仍保留，可在原项目核对。"))return;
                     if(!pending || pending.signature!==signature)pending={request_id:crypto.randomUUID(),signature};
                     rememberUpload(pending);fd.append("request_id",pending.request_id);checkUpload.hidden=false;
                 }
-                uploadStatus.textContent="正在保存或解析资料；响应未确认时请核对原上传，不要重复开始。";
+                uploadStatus.textContent=`正在保存或解析 ${selectedFiles.length} 个文件；响应未确认时请核对原上传，不要重复开始。`;
                 const resp = await fetch(
                     `/api/projects/${uploadProjectId}/upload-paper`,
                     { method: "POST", body: fd }
@@ -1833,7 +1845,20 @@
                 if (resp.ok) {
                     rememberUpload(null);checkUpload.hidden=true;
                     window.dispatchEvent(new CustomEvent('sra:papers-changed',{detail:{projectId:uploadProjectId}}));
-                    if(state.currentProjectId===uploadProjectId && card.isConnected)showToast(data.parse_error ? data.message : `${data.already_uploaded?'已核对原上传':'文献已保存'}：${data.title}（${data.chunks} 个正文片段）`, data.parse_error ? "warning" : "success");
+                    // 207 是「部分成功」：逐条说明哪些没进来、为什么，比一句
+                    // 「上传失败」有用得多——用户能据此只修那一个文件重传。
+                    const papers = Array.isArray(data.papers) ? data.papers : [];
+                    const failures = Array.isArray(data.failures) ? data.failures : [];
+                    if (papers.length === 1 && !failures.length) {
+                        showToast(data.parse_error ? data.message : `${data.already_uploaded?'已核对原上传':'文献已保存'}：${data.title}（${data.chunks} 个正文片段）`, data.parse_error ? "warning" : "success");
+                        uploadStatus.textContent = data.parse_error || data.message || "";
+                    } else {
+                        showToast(data.message || `已导入 ${papers.length} 个文献`, failures.length ? "warning" : "success");
+                        const lines = [`成功 ${papers.length} 个${failures.length ? `，失败 ${failures.length} 个` : ""}。`];
+                        for (const item of failures.slice(0, 6)) lines.push(`${item.filename}：${item.detail}`);
+                        if (failures.length > 6) lines.push(`…另有 ${failures.length - 6} 个未显示。`);
+                        uploadStatus.textContent = lines.join(" ");
+                    }
                     paperFile.value = "";
                     paperTitle.value = "";
                     // 刷新当前页（论文页会重新拉取列表，新建页无副作用）

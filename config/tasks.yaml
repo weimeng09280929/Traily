@@ -312,11 +312,23 @@ tasks:
     description: "根据领域趋势分析结果，LLM 生成 3-5 个推荐研究主题（含创新切入点与研究对象推荐，领域自适应）"
 
 
-# 嵌入模型（独立配置，所有向量检索共用）
-# 注意：MiniMax 与 TokenDance 网关均暂不提供嵌入 API。
-# - 用户配置了 OPENAI_API_KEY 时走 OpenAI text-embedding-3-small
-# - 未配置时，Pipeline 会在 dry_run 模式下降级为关键词检索（不阻塞流程）
+# 嵌入模型（独立配置）
+#
+# 旧注释说「MiniMax 与 TokenDance 网关均暂不提供嵌入 API」，这条已经不成立：
+# TokenDance 现在有 openai:embeddings 协议，qwen3.7-text-embedding 支持
+# 128k 上下文、256~2560 维可调。走它意味着不再依赖单独的 OPENAI_API_KEY，
+# 同一把网关 key 同时覆盖对话、嵌入与重排。
+#
+# 现状说明（别被这条配置误导）：Retriever / ChromaVectorStore 目前只有测试
+# 在用，生产链路里没有任何实例化点。实际检索走的是
+# core/workspace/paper_reading.py 的词法打分 + 重排，不经过这里。
+# 所以改这段配置当前不会影响线上检索效果——它是给「向量检索真正接线」
+# 那天准备的地基，不是现有功能的开关。
+#
+# 选 1024 维：Qwen 支持 256~2560 自定义，1024 在检索质量与存储/延迟之间
+# 平衡得最好；提维收益递减，而每个 chunk 都要存一份向量。
+# 换模型/换维度必须重建向量索引——不同模型的向量空间不通用。
 embedding:
-  provider: openai
-  model: text-embedding-3-small
-  dim: 1536
+  provider: deepseek          # 复用已指向 TokenDance 网关的 provider
+  model: qwen3.7-text-embedding
+  dim: 1024

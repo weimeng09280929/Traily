@@ -100,7 +100,7 @@ DATA_SOURCES: list[dict] = [
         "category": "parser",
         "url": "https://mineru.net/",
         "license": "学术使用接口（具体见 MinerU 服务条款）",
-        "access": "需要 token",
+        "access": "需要 token（官网申请，免费，每日 2000 页高优先级）",
         "env_key": "MINERU_API_TOKEN",
         "usage": "实验上传的论文 PDF 解析（figure / table / section 抽取）",
         "required": False,

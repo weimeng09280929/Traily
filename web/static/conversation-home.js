@@ -1536,12 +1536,25 @@
     }
     function chooseFile(v){
         if(!current(v))return;
-        const input=E('input');input.type='file';input.accept='.pdf,.txt,.md';input.setAttribute('aria-label','选择待上传论文');
+        const input=E('input');input.type='file';
+        // 这里保持单文件：这条链路给每篇论文配一个独立的上传回执，
+        // 用于「上次没传完」的核对与幂等重试，一次塞多个会让回执失去归属。
+        // 需要批量导入时用「文献」页的导入卡片，那里一次可以选多个。
+        input.accept='.pdf,.docx,.doc,.txt,.md,.csv,.rtf';
+        input.setAttribute('aria-label','选择待上传论文');
         input.onchange=async()=>{
             if(!input.files.length||!current(v))return;
-            try{await window.SRA_RESOURCES?.checkFile(input.files[0]);}catch(e){fail(v,e);return;}
+            const candidate=input.files[0];
+            // 压缩包会被后端展开成多篇论文，而这条链路每篇论文只挂一个
+            // 上传回执；放进来会让「上次传完没有」无从判断。统一引导到
+            // 文献页的批量导入，那边逐篇入库、逐篇汇报。
+            if(/\.zip$/i.test(candidate.name||'')){
+                fail(v,new Error('聊天里的「＋ 资料」一次只收一篇论文。要一次导入多篇或整个压缩包，请到「文献」页的导入区域，那里支持多选和 zip。'));
+                return;
+            }
+            try{await window.SRA_RESOURCES?.checkFile(candidate);}catch(e){fail(v,e);return;}
             if(!current(v))return;
-            const f=input.files[0],old=store.get(fileKey(v));
+            const f=candidate,old=store.get(fileKey(v));
             // Every selection is new, even the same File, filename or contents.
             // An existing upload identity is only a retry candidate: its hash is
             // still verified before status lookup/upload, never by name alone.
@@ -2642,7 +2655,7 @@
           <div data-ref="welcome" class="ch-welcome"></div>
           <div class="ch-history-tools"><button type="button" class="ch-text-button" data-ref="earlier" hidden>加载更早消息</button><button type="button" class="ch-text-button" data-ref="latest" hidden>查看最新消息 ↓</button><span data-ref="loading" role="status">正在核对会话能力…</span></div>
           <div class="ch-messages" data-ref="messages" role="log" aria-label="当前会话消息" aria-live="polite" tabindex="0"></div>
-          <form data-ref="form" class="ch-compose"><div class="ch-error" data-ref="error" role="status" hidden></div><div class="ch-composer"><label class="rg-sr-only" for="ch-input">向科研指导提问</label><textarea id="ch-input" data-ref="input" rows="1" maxlength="6000" placeholder="说说你的研究兴趣、已有想法，或当前遇到的问题…"></textarea><div class="ch-compose-footer"><div class="ch-compose-tools"><div class="ch-model" data-ref="model"><button type="button" class="ch-model-btn" data-ref="modelBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="选择模型"><span class="ch-model-dot" aria-hidden="true"></span><span class="ch-model-label" data-ref="modelLabel">默认模型</span><svg class="ch-model-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><div class="ch-model-menu" data-ref="modelMenu" role="listbox" aria-label="选择模型" hidden></div></div><button type="button" class="ch-text-button" data-ref="import" title="导入／查看论文">＋ 资料</button><details class="ch-settings"><summary>讨论设置</summary><div class="ch-settings-grid"><label><span data-ref="belongsLabel">首次发送后归入</span><select data-ref="belongs" aria-label="对话归属"><option value="">＋ 开始新研究</option></select></label><label data-ref="domainWrap">研究领域<select data-ref="domain" aria-label="研究领域"><option value="">尚未确定 · 请确认</option></select></label><label>指导方式<select data-ref="mode" aria-label="指导方式"><option value="beginner">带我入门</option><option value="direct">直接处理问题</option><option value="case" disabled>教学设置（案例内固定）</option></select></label><label data-ref="entryStageLabel">讨论起点<select data-ref="stage" aria-label="讨论起点"><option value="orientation">明确条件</option><option value="literature">了解研究现状</option><option value="question">研究问题</option><option value="design">研究方法</option></select></label><label class="ch-goal">讨论目标<input data-ref="goal" aria-label="讨论目标" maxlength="2000" placeholder="例如：明确研究问题的范围" /></label><p class="muted small">设置不改变正式研究主线。新研究的领域需由你确认。</p><button type="button" class="btn btn-secondary" data-ref="saveSettings">保存讨论设置</button></div></details></div><span data-ref="composeScope" class="ch-compose-scope"></span><button type="submit" class="ch-send" data-ref="send" disabled aria-label="发送"><svg class="ch-send-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div></form>
+          <form data-ref="form" class="ch-compose"><div class="ch-error" data-ref="error" role="status" hidden></div><div class="ch-composer"><label class="rg-sr-only" for="ch-input">向科研指导提问</label><textarea id="ch-input" data-ref="input" rows="1" maxlength="6000" placeholder="说说你的研究兴趣、已有想法，或当前遇到的问题…（Enter 发送，Shift+Enter 换行）"></textarea><div class="ch-compose-footer"><div class="ch-compose-tools"><div class="ch-model" data-ref="model"><button type="button" class="ch-model-btn" data-ref="modelBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="选择模型"><span class="ch-model-dot" aria-hidden="true"></span><span class="ch-model-label" data-ref="modelLabel">默认模型</span><svg class="ch-model-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button><div class="ch-model-menu" data-ref="modelMenu" role="listbox" aria-label="选择模型" hidden></div></div><button type="button" class="ch-text-button" data-ref="import" title="导入／查看论文">＋ 资料</button><details class="ch-settings"><summary>讨论设置</summary><div class="ch-settings-grid"><label><span data-ref="belongsLabel">首次发送后归入</span><select data-ref="belongs" aria-label="对话归属"><option value="">＋ 开始新研究</option></select></label><label data-ref="domainWrap">研究领域<select data-ref="domain" aria-label="研究领域"><option value="">尚未确定 · 请确认</option></select></label><label>指导方式<select data-ref="mode" aria-label="指导方式"><option value="beginner">带我入门</option><option value="direct">直接处理问题</option><option value="case" disabled>教学设置（案例内固定）</option></select></label><label data-ref="entryStageLabel">讨论起点<select data-ref="stage" aria-label="讨论起点"><option value="orientation">明确条件</option><option value="literature">了解研究现状</option><option value="question">研究问题</option><option value="design">研究方法</option></select></label><label class="ch-goal">讨论目标<input data-ref="goal" aria-label="讨论目标" maxlength="2000" placeholder="例如：明确研究问题的范围" /></label><p class="muted small">设置不改变正式研究主线。新研究的领域需由你确认。</p><button type="button" class="btn btn-secondary" data-ref="saveSettings">保存讨论设置</button></div></details></div><span data-ref="composeScope" class="ch-compose-scope"></span><button type="submit" class="ch-send" data-ref="send" disabled aria-label="发送"><svg class="ch-send-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div></form>
         </div><aside data-ref="panel" class="ch-material-panel" aria-label="当前项目研究材料" hidden><div class="ch-panel-header"><h2>研究材料</h2><button type="button" data-ref="panelWide" class="btn btn-secondary">扩大阅读</button><button type="button" data-ref="panelClose" class="btn btn-secondary">返回对话</button><div class="ch-material-tabs" data-ref="materialTabs" role="tablist" aria-label="研究材料分类"></div></div><div class="ch-material-scroll" data-ref="materialScroll" tabindex="0"><div data-ref="researchSummary" class="ch-overview" data-material-group="overview"><h3>研究概况</h3><p data-ref="confirmedQuestion"></p><p data-ref="confirmedBrief"></p><p data-ref="summaryHint"></p><button type="button" class="ch-text-button" data-ref="pendingItems">查看待确认事项</button></div><div data-ref="materialBody"></div><button type="button" class="ch-text-button" data-ref="refresh">刷新材料与草案</button></div></aside></div>`;
         const actions=root.querySelector('.ch-heading-actions');
         const onboarding=E('section','ch-onboarding');onboarding.dataset.ref='onboarding';
@@ -2723,10 +2736,31 @@
         const resourceHint=E('p','muted small');resourceHint.setAttribute('role','status');
         r.form.append(resourceHint);window.SRA_RESOURCES?.hint(resourceHint);
         r.form.onsubmit=e=>{e.preventDefault();const text=r.input.value.trim();if(v.startPending || v.pending?.awaiting_upload || text || store.get(fileKey(v)) || g.files.has(scope(v.pid,v.cid)))firstSend(v,text || '请根据我提供的论文资料，先帮助我理解研究内容与可讨论的问题；不自动确认问题或生成方案。');};
-        const fitInput=()=>{r.input.style.height='auto';r.input.style.height=Math.min(r.input.scrollHeight,window.innerWidth<=700?112:170)+'px';};
+        // 输入框随内容长高。
+        // 先设 auto 再读 scrollHeight 是必须的：不重置的话 scrollHeight 只会
+        // 单调增，删字后框缩不回去。读 height 之前的那次赋值会被浏览器
+        // 合并成一次重排，不会真的画出一个 auto 高度的中间态。
+        const fitInput=()=>{
+            r.input.style.height='auto';
+            const next=Math.min(r.input.scrollHeight,window.innerWidth<=700?112:170);
+            r.input.style.height=next+'px';
+        };
         r.input.oninput=()=>{v.inputVersion++;fitInput();saveDraft(v);};fitInput();
         let composing=false;r.input.addEventListener("compositionstart",()=>{composing=true;});r.input.addEventListener("compositionend",()=>{composing=false;});
-        r.input.onkeydown=e=>{if((e.ctrlKey || e.metaKey) && e.key==="Enter" && !e.isComposing && !composing && e.keyCode!==229){e.preventDefault();r.form.requestSubmit();}};
+        // Enter 直接发送，Shift+Enter 换行。
+        // 三个必须让路的场景：
+        // 1) 输入法组合中（打拼音还没上屏）——keyCode 229 或 composing 标记为真，
+        //    这时按 Enter 是「确认候选词」，抢过来发送会把半成品发出去；
+        // 2) Shift/Ctrl/Alt/Meta 任一修饰键按下——用户明确想要换行或别的操作；
+        // 3) 输入框里空着、但有待上传附件——交给 form 的 submit 逻辑自己判断，
+        //    这里仍然走 requestSubmit，因为「有附件时发送」是正常诉求。
+        r.input.onkeydown=e=>{
+            if(e.key!=="Enter")return;
+            if(e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+            if(composing||e.isComposing||e.keyCode===229)return;
+            e.preventDefault();
+            r.form.requestSubmit();
+        };
         root.querySelectorAll("[data-entry]").forEach(b=>b.onclick=()=>{const n=Number(b.dataset.entry),text=["这是我第一次做研究，我感兴趣的方向是：","我想了解这个研究方向的现状：","我目前的研究问题是：\n想请你帮我设计或完善方案。"][n];if(r.input.value.trim()&&r.input.value.trim()!==text&&!window.confirm('输入框已有草稿，是否保留并追加这段开场提示？'))return;r.mode.value=n===0 ? "beginner" : "direct";r.stage.value=["orientation","literature","design"][n];r.input.value=r.input.value.trim()&&r.input.value.trim()!==text?r.input.value+'\n\n'+text:text;saveDraft(v);r.input.focus();});
         for(const input of [r.mode,r.stage,r.goal])input.addEventListener("input",()=>saveDraft(v));
         r.domain.onchange=()=>{v.domainConfirmed=!!r.domain.value;saveDraft(v);paintHeader(v);};

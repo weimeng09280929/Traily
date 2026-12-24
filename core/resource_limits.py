@@ -16,7 +16,11 @@ class ResourceLimits:
     receive_user: int = 2
     receive_global: int = 2
     file_bytes: int = 8 * 1024 * 1024
-    body_bytes: int = 9 * 1024 * 1024
+    # 单次可以提交的文献数量。前端是多选，后端按这个数封顶。
+    # 下设 1 也能跑（退化成老的单文件行为），所以这是可配置的而不是硬编码。
+    file_count: int = 20
+    # 请求体上限要能装下 file_count 个文件，否则多选会在解析中途被 413 掐断。
+    body_bytes: int = 40 * 1024 * 1024
     field_bytes: int = 4096
     header_bytes: int = 8192
     spool_bytes: int = 64 * 1024
@@ -27,8 +31,14 @@ class ResourceLimits:
     def from_env(cls):
         values = {name: int(os.environ.get("SRA_RESOURCE_" + name.upper(), default))
                   for name, default in cls().__dict__.items()}
-        if any(value < 1 for value in values.values()) or values["body_bytes"] <= values["file_bytes"]:
-            raise ValueError("资源限制必须为正整数，请求体上限必须大于文件上限")
+        if any(value < 1 for value in values.values()):
+            raise ValueError("资源限制必须为正整数")
+        # 唯一硬不变量：请求体必须比单个文件大，否则任何上传都必然 413。
+        # 这里刻意不校验「body 能否装下 file_count 个满额文件」——那会让
+        # 刻意压小限额的测试配置无法启动，而多文件超限本就该由解析层按
+        # 实际字节数 413，不需要在启动时替用户预先算最大值。
+        if values["body_bytes"] <= values["file_bytes"]:
+            raise ValueError("请求体上限必须大于单文件上限")
         return cls(**values)
 
 

@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Optional, Type, TypeVar
@@ -41,6 +42,23 @@ from pydantic import BaseModel  # noqa: E402
 
 
 T = TypeVar("T", bound=BaseModel)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _disable_network_rerank():
+    """测试全局关闭重排（rerank）的联网调用。
+
+    重排是检索链路上的可选增强，配了网关 key 就会真的发 HTTPS。测试进程
+    从开发机的 .env 继承到 key 时，单元测试会变成「依赖外部付费接口」：
+    结果随网关状态浮动，而且离线验收夹具把任何出网都判为违规
+    （``requests.sessions.Session.request = forbidden``）。
+
+    需要验证重排本身行为的用例（``tests/test_rerank.py``）自己 monkeypatch
+    ``_post_json``，不依赖这个开关，所以这里统一禁用不会掩盖真实缺陷。
+    """
+    os.environ["SRA_RERANK_DISABLE"] = "1"
+    yield
+
 
 
 # ===== 路径与存储 fixtures =====

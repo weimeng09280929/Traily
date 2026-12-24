@@ -10,6 +10,10 @@ from uuid import uuid4
 from core.workspace import conversation_lock
 from core.knowledge.store import KnowledgeStore
 
+# 单次上传允许的扩展名。PDF 走 MinerU/pypdf，其余由 doc_extract 转纯文本，
+# zip 会被展开成多个成员分别入库。
+UPLOAD_SUFFIXES = (".pdf", ".docx", ".doc", ".txt", ".md", ".csv", ".rtf", ".zip")
+
 
 class UploadError(Exception):
     def __init__(self, message, code=409):
@@ -47,17 +51,28 @@ class UploadService:
         ):
             raise UploadError("文件名不能包含目录或路径，请重命名后上传", 400)
         suffix = Path(filename).suffix.lower()
-        if suffix not in (".pdf", ".txt", ".md"):
-            raise UploadError("不支持的文件类型", 400)
+        # 白名单同时要覆盖 web 层 _prepare_upload_content 的分支；两处不一致
+        # 会出现「校验放行、入库时又不认识」的半失败状态。
+        if suffix not in UPLOAD_SUFFIXES:
+            raise UploadError(
+                f"不支持的文件类型：{suffix or '无扩展名'}。可上传 "
+                "PDF、Word(.docx)、TXT、Markdown、RTF 或 zip 压缩包。", 400)
         if not raw:
             raise UploadError("文件为空，请选择包含正文的文件", 400)
-        if suffix != ".pdf":
+        if suffix in (".txt", ".md", ".csv"):
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise UploadError("文本不是有效 UTF-8，请转换编码后重试", 400) from exc
             if not text.strip():
                 raise UploadError("文件没有可读取的正文", 400)
+        if suffix == ".zip":
+            # 提前确认包内确实有可导入的文献，避免建了上传记录才发现是空包。
+            from core.workspace.doc_extract import ExtractError, archive_members
+            try:
+                archive_members(raw, filename)
+            except ExtractError as exc:
+                raise UploadError(str(exc), exc.code) from exc
 
     @contextmanager
     def connection(self, write=False):

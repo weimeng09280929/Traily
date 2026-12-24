@@ -32,11 +32,13 @@ class BoundedMultipart(MultiPartParser):
         limits = RESOURCES.limits
         self.limits = limits
         self.received = self.file_size = self.header_size = 0
+        self.file_count = 0
         self.ended = False
         self.spool_max_size = limits.spool_bytes
         if len(request.headers.get("content-type", "").encode()) > limits.header_bytes:
             raise HTTPException(413, "上传请求头过长，请重新选择文件后重试")
-        super().__init__(request.headers, self.bounded_stream(request), max_files=1,
+        super().__init__(request.headers, self.bounded_stream(request),
+                         max_files=limits.file_count,
                          max_fields=2, max_part_size=limits.field_bytes)
 
     async def bounded_stream(self, request):
@@ -62,6 +64,10 @@ class BoundedMultipart(MultiPartParser):
     def on_part_begin(self):
         super().on_part_begin()
         self.file_size = self.header_size = 0
+        # 每个 part 的文件大小预算独立计算；多选时不能把前面文件已用掉的
+        # 字节累计进下一个文件，否则第二个文件会被误判超限。
+        if self._current_part.file is not None:
+            self.file_count += 1
 
     def on_part_data(self, data, start, end):
         if self._current_part.file is not None:
@@ -105,6 +111,11 @@ class BoundedMultipart(MultiPartParser):
 
 @asynccontextmanager
 async def receive_upload(request):
+    """接收 multipart 表单，返回 (form, files)。
+
+    files 是 UploadFile 列表，至少一个。调用方按 e61 逐个处理即可；
+    单文件场景传 1 个文件，行为与旧版一致。
+    """
     with RESOURCES.acquire("receive"):
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
             raise HTTPException(415, "请选择文件并通过上传表单提交")
@@ -112,12 +123,22 @@ async def receive_upload(request):
         try:
             form = await parser.parse()
             keys = [k for k, _ in form.multi_items()]
-            if set(keys) - {"file", "title", "request_id"} or len(keys) != len(set(keys)):
+            # file 字段允许多次出现（多选），其余字段仍必须唯一。
+            file_keys = [k for k in keys if k == "file"]
+            other_keys = [k for k in keys if k != "file"]
+            if set(other_keys) - {"title", "request_id"} or len(other_keys) != len(set(other_keys)):
                 raise HTTPException(422, "上传字段无效或重复")
-            file = form.get("file")
-            if not isinstance(file, UploadFile) or any(isinstance(form.get(k), UploadFile) for k in ("title", "request_id")):
+            files = [value for key, value in form.multi_items()
+                     if key == "file" and isinstance(value, UploadFile)]
+            scalars = {key: form.get(key) for key in ("title", "request_id")
+                       if form.get(key) is not None}
+            if any(isinstance(v, UploadFile) for v in scalars.values()):
+                raise HTTPException(422, "标题或请求编号字段不能是文件")
+            if not files:
                 raise HTTPException(422, "请选择一个文件")
-            yield form, file
+            if len(files) > RESOURCES.limits.file_count:
+                raise HTTPException(413, f"单次最多上传 {RESOURCES.limits.file_count} 个文件，请分批提交。")
+            yield form, files
         finally:
             # Only parser-owned anonymous temporary handles. No directory scan,
             # no historical project cleanup, no named temp file on process death.

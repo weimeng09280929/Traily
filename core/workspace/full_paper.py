@@ -59,6 +59,13 @@ def full_paper(store, request):
     path = local_original(paper, store._db_path.parent)
     if path is None:
         raise WorkspaceError("尚无 PDF，可上传或关联")
+    # 「通读」是按页提取再分批送进模型，只有 PDF 有页的概念。Word 上传的
+    # 文献正文已经整段入过 paper_chunks，走普通问答即可覆盖全文，不需要
+    # （也不能）走这条按页分批的路径。
+    if path.suffix.lower() != ".pdf":
+        raise WorkspaceError(
+            "这份文献的原件不是 PDF，不适用按页通读；它的正文已完整入库，"
+            "直接在对话里提问就能读到全文。")
     return extract_pdf(paper, path, expected_version=request.version)
 
 

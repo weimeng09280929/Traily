@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from core.knowledge.schema import Paper, PaperChunk
-from core.workspace.paper_reading import INPUT_CHARS, PAPER_TEXT_CHARS, provided_paper
+from core.workspace.paper_reading import EXCERPT_CHARS, INPUT_CHARS, PAPER_TEXT_CHARS, provided_paper
 from core.workspace.schema import GuideDraft
 from tests.local_backup_fixture import expect
 from tests.question_paper_reading_fixture import BIRCH_DOI, COMPARE, EXPERIMENT, LIMIT, METHOD, explain, seed, upload_pdf
@@ -169,7 +169,9 @@ def test_empty_parse_and_no_match_are_distinct(reading):
 
 def test_long_unbroken_text_dedup_and_adjacent_qualifier():
     paper=Paper(paper_id="p",title="Fictional paper",metadata={"chunk_origin":"body"})
-    text="无关"*750+"\nMethods\nThe Cedar encoder uses a caption."
+    # 垃圾前缀要比一个窗口长（EXCERPT_CHARS），否则整段会被当成「短文本」
+    # 整体返回，起点恒为 0，测不到「只取相关窗口而不是整段」这件事。
+    text="无关"*1500+"\nMethods\nThe Cedar encoder uses a caption."
     chunks=[
         PaperChunk(chunk_id="long",paper_id="p",chunk_index=3,text=text),
         PaperChunk(chunk_id="adjacent",paper_id="p",chunk_index=4,text="However, it does not accept scanned pages."),
@@ -179,7 +181,8 @@ def test_long_unbroken_text_dedup_and_adjacent_qualifier():
     assert any("The Cedar encoder uses" in e["text"] and e["start"]>0 for e in selected)
     assert any("does not accept scanned" in e["text"] for e in selected)
     assert len({e["text"].strip() for e in selected})==len(selected)<=3
-    assert all(len(e["text"])<=1050 and e["page"] is None for e in selected)
+    # 窗口上限从常量推导：硬编码旧值会让「调大片段预算」变成悄悄改坏测试。
+    assert all(len(e["text"])<=EXCERPT_CHARS*1.5 and e["page"] is None for e in selected)
 
 
 @pytest.mark.parametrize("fault",["unselected","other_project","other_account","invented_id","wrong_quote"])
@@ -207,10 +210,17 @@ def test_quote_must_match_final_excerpt_and_project(reading,fault):
     assert all(m["role"]=="user" for m in result["messages"])
 
 
-def test_budget_is_fair_and_bounds_entire_prompt(reading):
+def test_budget_is_fair_and_bounds_entire_prompt(reading, monkeypatch):
     s=reading
     cid=create(s)
     brief(s,goal="目标"*950,background="基础"*950,resources="条件"*950,time_budget="时间"*450)
+    # 总预算放宽到 36000 之后，三篇论文的片段在这个规模下已经装得下，
+    # 「预算不够要让用户知道」的分支不会再自然触发。这里显式把预算压到
+    # 「每篇够装摘要 + 一段、但装不下全部片段」的水平，专门验证那条提示——
+    # 否则这条断言会变成永远不会失败的空断言，真正丢证据时也没人发现。
+    # 不能压得更低：低于「摘要 + 一段」时每篇的 excerpts 会全空，
+    # 又会撞上下面「每篇至少有一段原文」的断言。
+    monkeypatch.setattr("core.workspace.paper_reading.PAPER_TEXT_CHARS", 9000)
     ids=[]
     for idx in range(3):
         pid=f"budget-{idx}";ids.append(pid)

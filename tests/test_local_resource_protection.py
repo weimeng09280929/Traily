@@ -223,7 +223,14 @@ def test_multipart_actual_bytes_and_parser_handles_cleanup(env,monkeypatch,fault
     monkeypatch.setattr(bounded_uploads.BoundedMultipart,'on_headers_finished',on_headers)
     raw=multipart(b'x'*513)
     if fault=='fields':raw=multipart(b'valid',fields=b'--test-resource\r\nContent-Disposition: form-data; name="title"\r\n\r\n'+b'x'*129+b'\r\n')
-    if fault=='files':raw=multipart(b'valid',fields=b'--test-resource\r\nContent-Disposition: form-data; name="file"; filename="two.txt"\r\n\r\nvalid\r\n')
+    # 多文件上传放开后，第二个 file 字段本身不再非法。「files」这一档现在
+    # 验证的是超出 file_count 上限仍会被拒——原来那条「一次只能一个文件」
+    # 的断言已随功能变更失效，但「不能无限堆文件」这条保护必须留着。
+    if fault=='files':
+        limit=bounded_uploads.RESOURCES.limits.file_count
+        raw=multipart(b'valid',fields=b''.join(
+            b'--test-resource\r\nContent-Disposition: form-data; name="file"; '
+            b'filename="two%d.txt"\r\n\r\nvalid\r\n'%i for i in range(limit)))
     if fault=='header':raw=multipart(b'valid').replace(b'same.txt',b'x'*300+b'.txt')
     if fault=='body':raw=b' '*1025
     if fault=='many-fields':raw=multipart(b'valid',fields=b''.join(b'--test-resource\r\nContent-Disposition: form-data; name="'+k+b'"\r\n\r\nx\r\n' for k in (b'a',b'b',b'c')))
@@ -254,7 +261,9 @@ def test_multipart_actual_bytes_and_parser_handles_cleanup(env,monkeypatch,fault
     else:
         result=a.post(url,content=chunks(),headers=headers)
         assert result.status_code in (400,413),result.text
-    if fault in ('disconnect','timeout','incomplete','no-length','wrong-length','fields','files','many-fields'):
+    # files 这一档在 starlette 的 max_files 处就被拒了，parser 还没轮到分配
+    # 临时文件，所以这里不能要求 handles 非空——那反而说明限制生效得太晚。
+    if fault in ('disconnect','timeout','incomplete','no-length','wrong-length','fields','many-fields'):
         assert handles, 'the test must actually create a parser-owned temporary file'
     assert all(h.closed for h in handles)
     assert a.get(f'/api/projects/{p[0]}/papers').json()['papers']==[]

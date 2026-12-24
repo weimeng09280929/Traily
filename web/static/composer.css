@@ -12,18 +12,67 @@
  * 所以「发送」「讨论设置」「＋资料」等既有逻辑不受影响。
  */
 
-/* ---- 一体容器 ---- */
-
-.ch-composer {
-    border: 1px solid var(--color-border-strong);
-    border-radius: 14px;
-    background: var(--color-surface);
-    transition: border-color .15s ease, box-shadow .15s ease;
+/* ---- 消息气泡 ----
+ *
+ * 气泡原本用全局 --radius-lg（8px），跟下面 22px 的输入条放在一起会有
+ * 「一个圆润一个方正」的割裂感。这里只在本页覆盖成 18px，不动全局变量，
+ * 免得影响侧栏、卡片那些地方。
+ *
+ * 用户气泡靠右、助手气泡靠左，各自把贴边那一角收小做成「指向说话人」的
+ * 缺口——这是聊天界面里最省力也最有效的一处细节。
+ */
+.conversation-home .ch-message {
+    border-radius: 18px;
 }
 
+.conversation-home .ch-message-user {
+    border-bottom-right-radius: 6px;
+}
+
+.conversation-home .ch-message-assistant {
+    border-bottom-left-radius: 6px;
+}
+
+/* 消息出现时轻微上浮淡入。只动 transform 和 opacity，不触发重排，
+ * 长对话滚动时也不会卡。 */
+@media (prefers-reduced-motion: no-preference) {
+    .conversation-home .ch-message {
+        animation: ch-msg-in .28s cubic-bezier(.22, .61, .36, 1) both;
+    }
+}
+
+@keyframes ch-msg-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* ---- 一体容器 ---- */
+
+/* 圆角取 22px：比之前的 14px 更接近「胶囊」观感，但又不至于让长文本的
+ * 左边缘跟着往里收太多。配合下面的柔和投影，输入条像浮在页面上而不是
+ * 被框住。 */
+.ch-composer {
+    border: 1px solid var(--color-border-strong);
+    border-radius: 22px;
+    background: var(--color-surface);
+    /* 只过渡会真正变化的属性。之前的 all 会让浏览器在每次重排时都尝试
+     * 补间所有可动画属性，输入变高时会出现一顿一顿的抖动。 */
+    transition: border-color .2s ease, box-shadow .25s ease, background-color .2s ease;
+}
+
+/* 聚焦时给一圈很淡的外扩光晕 + 一点上浮，让「现在在跟我说话」这件事
+ * 有明确的视觉回应，而不是只换个描边颜色。 */
 .ch-composer:focus-within {
     border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 13%, transparent);
+    background: var(--color-surface);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 12%, transparent),
+                0 6px 20px -8px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
 /* 外层 .ch-compose 原本自带边框+投影，现在边框交给 .ch-composer，
@@ -45,17 +94,22 @@
        那个固定高度正是手机上「输入框很僵硬」的根源：写第二行就被裁。
        改成 auto + 由 JS 撑高（conversation-home.js 的 fitInput）。 */
     height: auto;
-    min-height: 46px;
+    min-height: 48px;
     max-height: 170px;
     resize: none;
-    padding: 12px 14px 4px;
+    padding: 13px 18px 4px;
     border: 0;
-    border-radius: 14px 14px 0 0;
+    border-radius: 22px 22px 0 0;
     background: transparent;
     font: inherit;
     font-size: 14px;
     line-height: 1.75;
     color: var(--color-text);
+    /* 高度由 JS 每帧写 style.height，过渡设在这里会让每帧都在追上一帧，
+     * 反而拖慢输入响应。只给滚动条出现时留一点缓冲，不做 height 过渡。 */
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+    overflow-y: auto;
 }
 
 .ch-compose textarea:focus {
@@ -293,8 +347,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
     flex: 0 0 auto;
     padding: 0;
     margin-left: auto;
@@ -303,16 +357,37 @@
     background: var(--color-primary);
     color: #fff;
     cursor: pointer;
-    transition: background .12s ease, opacity .12s ease;
+    /* transform 单独拎出来并给一个略带回弹的曲线：按下缩小、松开弹回，
+     * 这一点点物理感是「丝滑」和「生硬」最直接的差别。 */
+    transition: background .15s ease, opacity .15s ease,
+                transform .18s cubic-bezier(.34, 1.56, .64, 1),
+                box-shadow .2s ease;
 }
 
 .ch-send:hover:not(:disabled) {
     background: var(--color-primary-light);
+    box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--color-primary) 55%, transparent);
+}
+
+/* 按下时缩到 92%，松手由上面的 cubic-bezier 带回弹感 */
+.ch-send:active:not(:disabled) {
+    transform: scale(.92);
 }
 
 .ch-send:disabled {
     opacity: .38;
     cursor: not-allowed;
+    transform: none;
+}
+
+/* 有内容可发时轻微呼吸，暗示「可以点了」；disabled 时不呼吸，避免误以为在等它 */
+.ch-send:not(:disabled) {
+    animation: ch-send-ready 2.6s ease-in-out infinite;
+}
+
+@keyframes ch-send-ready {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 30%, transparent); }
+    50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-primary) 0%, transparent); }
 }
 
 .ch-send:focus-visible {
@@ -351,27 +426,45 @@
     .ch-send[data-state="remote"]::after {
         animation-duration: 2s;
     }
+
+    /* 系统开了「减少动态效果」就把呼吸和回弹都关掉：
+     * 前庭敏感的人会对持续的脉冲和缩放不适。 */
+    .ch-send:not(:disabled) {
+        animation: none;
+    }
+
+    .ch-send {
+        transition: background .15s ease, opacity .15s ease;
+    }
+
+    .ch-send:active:not(:disabled) {
+        transform: none;
+    }
 }
 
 /* ---- 手机端 ---- */
 
 @media (max-width: 900px) {
     .ch-composer {
-        border-radius: 12px;
+        border-radius: 20px;
     }
 
     /* 16px 是硬要求：iOS Safari 对 <16px 的输入框会自动放大页面，
      * 一放大整个对话就歪了，这是"手机端僵硬"最典型的来源之一。 */
     .ch-compose textarea {
+        /* ui-experience.css 的手机端规则写死了 height:40px，那个固定值
+         * 会让第二行被裁。这里显式改回 auto，交给 JS 撑高。 */
+        height: auto;
         font-size: 16px;
         line-height: 1.6;
-        min-height: 44px;
+        min-height: 46px;
         max-height: 132px;
-        padding: 10px 12px 2px;
+        padding: 11px 16px 2px;
+        border-radius: 20px 20px 0 0;
     }
 
     .ch-compose-footer {
-        padding: 2px 6px 6px 8px;
+        padding: 2px 8px 8px 12px;
         gap: 6px;
         /* 手机上工具栏和发送键必须同一行：换行会让发送键跑到下面孤零零一行 */
         flex-wrap: nowrap;

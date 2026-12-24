@@ -151,7 +151,13 @@ class VectorStoreConfig:
     """向量库配置（ChromaDB 起步）。"""
 
     collection_prefix: str = "paper_chunks_"  # 每个项目独立 collection
-    embedding_dim: int = 1536  # 默认 OpenAI text-embedding-3-small 维度
+    # 与 config/tasks.yaml 的 embedding.dim 保持一致。
+    # 现在是 qwen3.7-text-embedding 的 1024 维（旧值是 OpenAI
+    # text-embedding-3-small 的 1536）。改这里必须同时重建向量索引：
+    # 维度变了，旧向量在 Chroma 里既查不了也补不进同一个 collection。
+    # 注意：向量检索（Retriever / ChromaVectorStore）目前只有测试在用，
+    # 生产检索走 paper_reading 的词法打分，这个值是给它接线那天准备的。
+    embedding_dim: int = 1024
     distance_metric: str = "cosine"
 
 
