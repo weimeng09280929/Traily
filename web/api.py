@@ -115,6 +115,7 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
@@ -756,6 +757,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 响应压缩。前端静态资源里 app.js 332KB、MathJax 2.17MB，都是文本，
+# 不压缩时这些字节原样走公网——实测用 HTTPS 拉 MathJax 要 2.5 秒。
+# 压到约三分之一后，首屏和公式渲染都能明显变快。
+#
+# minimum_size 用 500（默认值）：小响应压了反而变大，gzip 头 + 分块
+# 开销不划算；这个阈值以下的内容本来就是几十字节。
+#
+# compresslevel 用 6 而不是默认的 9：9 只比 6 小约 3%，CPU 却要多花
+# 近一倍。这是线上服务，宁可省 CPU。
+#
+# SSE（text/event-stream）不需要额外排除：Starlette 的
+# DEFAULT_EXCLUDED_CONTENT_TYPES 已包含它，且会跳过 206 与已带
+# Content-Encoding 的响应，不会把流式输出缓冲成一次性吐完。
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
