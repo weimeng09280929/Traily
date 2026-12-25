@@ -1416,25 +1416,29 @@
 
     // ===== 1. 项目创建页 =====
 
-    // 新建项目可选的三个方向；与服务端 core/research_scope.py 的 PUBLIC_DOMAINS
+    // 全部可用的理工领域；与服务端 core/research_scope.py 的 PUBLIC_DOMAINS
     // 一一对应（tests/test_research_scope.py 会逐项比对，改动要两边同步）。
+    //
+    // primary 标记只是让前三个排前面并带「主方向」角标——产品的优化重心在那里，
+    // 但**不做准入限制**：其他领域的用户来用必须能正常新建、正常跑完全流程。
     const RESEARCH_DOMAINS = [
-        { value: "computer_science", label: "软件工程与计算机系统", hint: "软件测试、程序分析、数据库、系统可靠性与性能评估" },
-        { value: "ai", label: "AI 与机器学习", hint: "模型与算法、RAG、科研 Agent、公开数据上的复现与评测" },
-        { value: "security", label: "计算机安全与隐私", hint: "威胁模型、防护效果与代价；仅限公开数据、模拟环境或明确授权的测试" },
+        { value: "computer_science", label: "软件工程与计算机系统", primary: true, hint: "软件测试、程序分析、数据库、系统可靠性与性能评估" },
+        { value: "ai", label: "AI 与机器学习", primary: true, hint: "模型与算法、RAG、科研 Agent、公开数据上的复现与评测" },
+        { value: "security", label: "计算机安全与隐私", primary: true, hint: "威胁模型、防护效果与代价；仅限公开数据、模拟环境或明确授权的测试" },
+        { value: "engineering", label: "工程与技术", hint: "计算、理论或实验设计；具体方法需确认" },
+        { value: "materials", label: "材料科学", hint: "材料体系、性能指标与制备工艺；仅规划，不提供湿实验或操作指导" },
+        { value: "physics", label: "物理学", hint: "理论、计算或实验设计不能仅按学科决定" },
+        { value: "chemistry", label: "化学", hint: "研究问题、理论或计算与测量规划；不提供危险操作" },
+        { value: "energy", label: "能源", hint: "能源系统、模型与方案可行性" },
+        { value: "mathematics", label: "数学", hint: "定义、假设、证明路线和反例" },
     ];
-    // 上一代系统开放过、当前不再开放新建的领域。只用于把历史项目的
-    // domain 值翻成人话，不进下拉框、也不参与任何新建校验。
-    const LEGACY_DOMAIN_LABELS = {
-        engineering: "工程与技术", materials: "材料科学", chemistry: "化学与化工",
-        physics: "物理学", energy: "能源与环境", mathematics: "数学",
-        biology: "生命科学", medicine: "医学与药学",
-    };
-    const RESEARCH_SCOPE_NOTICE = "当前面向计算机科学、人工智能与计算机安全三个方向，支持计算研究、理论研究与实验研究设计（仅规划）。流程止于研究方案，不执行实验或生成结果，不保证创新成立。暂不支持医学、临床、人体、药物、湿实验及具体危险操作指导。历史项目与材料保留，可继续查看导出。";
+    // 有领域画像、但当前不作为新建选项的领域，只用于把历史项目的 domain 翻成人话。
+    const RESTRICTED_DOMAIN_LABELS = { biology: "生命科学", medicine: "医学与药学" };
+    const RESEARCH_SCOPE_NOTICE = "当前以计算机科学、人工智能与计算机安全为主方向，同时支持工程、材料、物理、化学、能源与数学等理工领域。支持计算研究、理论研究与实验研究设计（仅规划），流程止于研究方案，不执行实验或生成结果，不保证创新成立。暂不支持医学、临床、人体、药物、湿实验及具体危险操作指导。历史项目保留，可继续查看导出。";
 
     function domainLabel(value) {
         const hit = RESEARCH_DOMAINS.find(d => d.value === value);
-        return hit ? hit.label : value ? `${LEGACY_DOMAIN_LABELS[value] || value}（历史领域）` : "未指定（历史项目）";
+        return hit ? hit.label : value ? `${RESTRICTED_DOMAIN_LABELS[value] || value}（历史领域）` : "未指定（历史项目）";
     }
 
     function renderCreate(content) {
@@ -1456,10 +1460,14 @@
             el("p",{class:"muted small"},"项目进度会保存在本机。直接在下方选择项目，或粘贴编号继续；无需重新创建。"),
         ]);
 
-        // 历史领域不自动加入选项，也不改写旧项目。
+        // 全部理工领域都可新建；三个主方向排前面并带「主方向」角标，
+        // 只是提示产品的优化重心，不代表其他领域受限。
         const domainSelect = el("select", { class: "input", id: "domain-select" });
         RESEARCH_DOMAINS.forEach(d => {
-            domainSelect.appendChild(el("option", { value: d.value, text: d.label }));
+            domainSelect.appendChild(el("option", {
+                value: d.value,
+                text: d.primary ? `${d.label}（主方向）` : d.label,
+            }));
         });
         domainSelect.value = RESEARCH_DOMAINS.some(d => d.value === state.domain) ? state.domain : "computer_science";
 
@@ -2116,12 +2124,12 @@
 
     function renderTopicDiscovery(content) {
         const status = state.statusCache;
-        const legacyOutsideScope = status?.domain && !RESEARCH_DOMAINS.some(d => d.value === status.domain) && !status.domain.startsWith("stem:");
+        const outOfScope = status?.domain && !RESEARCH_DOMAINS.some(d => d.value === status.domain) && !status.domain.startsWith("stem:");
         const td = status?.topic_discovery || {};
         const recommendations = td.recommendations || [];
         const selectedTopic = td.selected_topic || "";
         const interest = td.interest || status?.topic || "";
-        const canSelectTopic = !legacyOutsideScope && status?.status === "pending_human"
+        const canSelectTopic = !outOfScope && status?.status === "pending_human"
             && status?.pending_human?.context?.node_id === "topic_select";
 
         const card = el("div", { class: "card" }, [
@@ -2130,8 +2138,8 @@
                 "围绕计算机与 AI 研究兴趣，检索细分方向的真实论文；无可核验证据时不生成推荐。"),
             el("p", { class: "muted small" }, RESEARCH_SCOPE_NOTICE),
         ]);
-        if (legacyOutsideScope) {
-            card.appendChild(el("p", {class:"alert alert-warning"}, "当前项目属于上一代系统开放、现已暂停新建的历史领域。已有推荐和材料仍可查看导出；如需继续做计算机、AI 或安全方向，请新建项目，不会改写本项目。"));
+        if (outOfScope) {
+            card.appendChild(el("p", {class:"alert alert-warning"}, "当前项目所属领域暂不开放新建（临床／给药／人体受试类指导超出产品的审定能力）。已有推荐和材料仍可查看导出；如需继续，请新建项目并选择理工领域，不会改写本项目。"));
         } else if (status && !["running", "pending_human"].includes(status.status)) {
             card.appendChild(el("button", {class:"btn btn-secondary",onclick:retryTopicDiscovery}, "继续探索选题"));
         }

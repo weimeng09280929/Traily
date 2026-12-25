@@ -10,7 +10,12 @@ from fastapi import FastAPI
 from core.config import GlobalConfig, ProjectPaths
 from core.knowledge import KnowledgeStore
 from core.knowledge.domain_profile import get_domain_profile, build_domain_hint
-from core.research_scope import LEGACY_DOMAINS, PUBLIC_DOMAINS, normalize_public_domain
+from core.research_scope import (
+    PRIMARY_DOMAINS,
+    PUBLIC_DOMAINS,
+    is_public_domain,
+    normalize_public_domain,
+)
 from core.workspace.guide import build_guide_system
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,14 +60,12 @@ def scoped_api(tmp_path, monkeypatch):
 
 
 def test_public_catalog_matches_both_creation_forms():
-    # 对外只开放三个方向：计算机 / AI / 安全。其余六个是上一代系统的历史
-    # 领域，仍能识别、仍能读历史项目，但不再出现在任何新建入口里。
+    # 九个理工领域全部可新建：三个主方向只是产品重心，不是准入门槛。
+    # 其他领域的用户来用必须能正常创建并跑完全流程。
     assert set(PUBLIC_DOMAINS) == {
         "computer_science",
         "ai",
         "security",
-    }
-    assert set(LEGACY_DOMAINS) == {
         "engineering",
         "materials",
         "physics",
@@ -70,13 +73,18 @@ def test_public_catalog_matches_both_creation_forms():
         "energy",
         "mathematics",
     }
-    # 两张表不能有交集，否则 normalize 的分支顺序会决定成败。
-    assert not set(PUBLIC_DOMAINS) & set(LEGACY_DOMAINS)
+    # 主方向必须是 public 的真子集，且三个都在里面——防止两边漂移。
+    assert set(PRIMARY_DOMAINS) == {"computer_science", "ai", "security"}
+    assert set(PRIMARY_DOMAINS) < set(PUBLIC_DOMAINS)
     js = (ROOT / "web/static/app.js").read_text(encoding="utf-8")
     catalog = js.split("const RESEARCH_DOMAINS = [", 1)[1].split("];", 1)[0]
     assert (
         dict(re.findall(r'value: "([^"]+)", label: "([^"]+)"', catalog))
         == PUBLIC_DOMAINS
+    )
+    # 前端标注的主方向必须与服务端 PRIMARY_DOMAINS 完全一致。
+    assert set(re.findall(r'value: "([^"]+)", label: "[^"]+", primary: true', catalog)) == set(
+        PRIMARY_DOMAINS
     )
     html = (ROOT / "web/static/workspace.html").read_text(encoding="utf-8")
     select = html.split('<select name="domain">', 1)[1].split("</select>", 1)[0]
@@ -84,10 +92,6 @@ def test_public_catalog_matches_both_creation_forms():
         dict(re.findall(r'<option value="([^"]+)">([^<]+)</option>', select))
         == PUBLIC_DOMAINS
     )
-    # 历史领域绝不能漏进任何一个新建下拉框——漏一个就等于悄悄恢复开放。
-    for legacy in LEGACY_DOMAINS:
-        assert f'value: "{legacy}"' not in catalog, legacy
-        assert f'value="{legacy}"' not in select, legacy
     assert 'id: "domain-custom-input"' not in js
     assert "也可换任意领域" not in js
 
@@ -98,11 +102,18 @@ def test_public_catalog_matches_both_creation_forms():
         "ai",
         "computer_science",
         "security",
+        # 其他理工领域同样可新建——产品主方向不是准入门槛。
+        "engineering",
+        "materials",
+        "physics",
+        "chemistry",
+        "energy",
+        "mathematics",
         "",
         "cs",
         "人工智能",
-        # 历史领域名可以当别名识别，但**落到 history 域时会被拒**——见下面的
-        # legacy 用例。这里只保留真正能新建的写法：细方向逃生口。
+        "MATH",
+        "材料科学",
         "stem:LLZO 固态电解质",
         "stem:大模型评测集构建",
     ],
@@ -122,10 +133,12 @@ def test_create_canonical_stem_domain_and_persist(scoped_api, domain):
 @pytest.mark.parametrize(
     "domain",
     [
+        # 保留领域：与「优先做哪个学科」无关，是内容安全边界。
         "medicine",
         "biology",
-        "custom",
         "医学",
+        # 完全无法识别的输入。
+        "custom",
         "finance",
         "stem:临床物理治疗",
         "stem:药物材料",
@@ -133,16 +146,6 @@ def test_create_canonical_stem_domain_and_persist(scoped_api, domain):
         "stem:炸药化学",
         "stem:无法识别的方向",
         "stem:",
-        # 六个历史领域：仍能识别、历史项目仍可读，但不再接受新建。
-        "engineering",
-        "materials",
-        "physics",
-        "chemistry",
-        "energy",
-        "mathematics",
-        "MATH",
-        "材料科学",
-        " Materials Science ",
     ],
 )
 def test_unsupported_create_is_rejected_before_project_write(scoped_api, domain):
@@ -242,11 +245,30 @@ def test_guidance_states_capability_boundary(area):
 
 
 def test_aliases_and_unrecognized_custom_do_not_infer_wrong_discipline():
-    # 历史领域名仍能识别（domain_profile 取画像要靠别名表），但不再放行新建。
-    with pytest.raises(ValueError, match="历史"):
-        normalize_public_domain(" Materials Science ")
+    # 别名要能落到稳定 ID；材料/物理这些领域照样可新建。
+    assert normalize_public_domain(" Materials Science ") == "materials"
+    assert normalize_public_domain("物理学") == "physics"
+    assert normalize_public_domain("MATH") == "mathematics"
     assert normalize_public_domain("stem:LLZO 固态电解质") == "stem:LLZO 固态电解质"
-    with pytest.raises(ValueError, match="历史"):
-        normalize_public_domain("物理学")
     with pytest.raises(ValueError, match="澄清"):
         normalize_public_domain("stem:我还不知道")
+
+
+def test_primary_domains_are_a_hint_not_a_gate():
+    """主方向只影响默认值与界面排序，不限制其他领域。
+
+    这条用例的存在是为了防止「主方向」被误改成「唯一方向」——那会让
+    材料/物理等领域的用户被无声地挡在门外。
+    """
+    from core.research_scope import DEFAULT_DOMAIN, is_primary_domain
+
+    # 默认值落在主方向之一。
+    assert DEFAULT_DOMAIN in PRIMARY_DOMAINS
+    # 主方向被正确标注。
+    for domain in PRIMARY_DOMAINS:
+        assert is_primary_domain(domain) is True
+    # 其他理工领域不是主方向，但**必须能正常新建**。
+    for domain in set(PUBLIC_DOMAINS) - set(PRIMARY_DOMAINS):
+        assert is_primary_domain(domain) is False
+        assert normalize_public_domain(domain) == domain
+        assert is_public_domain(domain) is True
