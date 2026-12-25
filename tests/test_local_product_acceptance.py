@@ -159,8 +159,38 @@ def test_invalid_import_does_not_mutate_project(product, filename, body):
         f"/api/projects/{r['project_id']}/upload-paper",
         files={"file": (filename, body, "application/octet-stream")},
     )
+    # 单文件失败必须是 400，不是 422。
+    #
+    # 多文件上传重构时这里一度被统一成 422（「单文件 422、整批 400」），
+    # 语义正好反了：400 表示「这个文件不能用」，前端据此提示用户换文件；
+    # 422 表示「请求本身不合规」，前端会当成程序问题。状态码一反，用户看到
+    # 的提示词和该做的事都变了。
     assert response.status_code == 400
     assert tree(product.root) == before
+
+
+def test_single_failure_is_400_but_batch_failure_is_422(product):
+    """单个文件失败走 400、整批失败才走 422 —— 两条分支的调用方处理不同。"""
+    r = begin(product)
+    pid = r["project_id"]
+
+    single = product.client.post(
+        f"/api/projects/{pid}/upload-paper",
+        files={"file": ("bad.exe", b"x", "application/octet-stream")},
+    )
+    assert single.status_code == 400, single.text
+
+    batch = product.client.post(
+        f"/api/projects/{pid}/upload-paper",
+        files=[
+            ("file", ("bad.exe", b"x", "application/octet-stream")),
+            ("file", ("bad2.exe", b"y", "application/octet-stream")),
+        ],
+    )
+    assert batch.status_code in (207, 400, 422), batch.text
+    if batch.status_code != 207:
+        # 整批无一成功时用 422，让调用方知道「不是某一个文件的问题」。
+        assert batch.status_code == 422, batch.text
 
 
 def test_pdf_parse_failure_is_not_abstract_and_same_names_do_not_overwrite(

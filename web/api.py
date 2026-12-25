@@ -3976,7 +3976,9 @@ async def upload_paper(project_id: str, request: Request):
                 jobs.append((filename, raw, filename))
         if not jobs:
             first = failures[0]["detail"] if failures else "压缩包里没有可导入的文献"
-            raise HTTPException(422, first)
+            # 单文件沿用既有约定 400：前端与回执逻辑按 400 判断「这个文件不能用」。
+            # 多文件才用 422 表示「整批都没成」——两者的处理分支不同，别混用。
+            raise HTTPException(400 if len(failures) <= 1 else 422, first)
         results = []
         for index, (filename, raw, origin) in enumerate(jobs):
             try:
@@ -3994,7 +3996,9 @@ async def upload_paper(project_id: str, request: Request):
                 failures.append({"filename": origin, "detail": detail})
         if not results:
             first = failures[0]["detail"] if failures else "上传未成功"
-            raise HTTPException(422 if len(failures) == 1 else 400, first)
+            # 同上：单文件失败是 400（「这个文件不能用」），整批失败才是 422。
+            # 多文件重构时这里一度统一成了 422，导致既有前端与测试全部错判。
+            raise HTTPException(400 if len(failures) == 1 else 422, first)
         payload = {
             "papers": results,
             "failures": failures,
