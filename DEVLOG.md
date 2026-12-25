@@ -2695,3 +2695,57 @@ if not results:
 ⇒ 这是**测试间状态污染**，不是某条用例慢。它的后果是：想知道「全量是否通过」
 就必须逐文件跑，而这要 30 分钟以上。日常回归请按目录/文件指定跑，
 不要依赖无参数 `pytest tests/`。
+
+---
+
+## 2026-12-25 本地试跑（部署目录 `D:/wb-deploy-scientific-agents`）
+
+仅本地验证，**未动线上**。线上仍是 `12711cb`。
+
+### 流程
+
+1. 备份到 `D:/wb-deploy-data-backup-20261225_163408`：`data/`（99 文件）、
+   `.env`、`run_deploy.py`。后两者是部署目录专属、主仓库没有的。
+2. `robocopy /MIR` 同步 7 个代码目录（`core` `web` `tools` `config` `stages`
+   `runtime` `content`）+ 顶层 `*.py` / `requirements.txt` / `pyproject.toml`，
+   排除 `__pycache__` `.git` `*.pyc` `*.db` `*.log` `.env`。
+3. 用部署目录的 `run_deploy.py` 本地起服务（`127.0.0.1:8215/8216`，
+   不是线上那样绑 `0.0.0.0`，避免暴露到局域网）。
+
+### 验证结果
+
+| 项 | 结果 |
+| --- | --- |
+| 启动日志 | `[deploy] mode=cloud host=127.0.0.1 port=8216 admins=2736954397@qq.com`，无报错 |
+| `/` `/admin` | 200 / 200 |
+| `/api/auth/options` | `mode=cloud`、`email_code_login=true`、`registration_enabled=false` |
+| `/api/auth/me` `/api/models` `/api/credits/balance` `/api/projects` | 全部 **401**（不是 404 → 新路由已注册） |
+| 静态资源 5 个 | 全部 200，`app.js` 343478 字节 |
+| 新文案下发 | `call.degraded?'（'+call.degraded+'）'` ✔（旧的硬编码已不在） |
+| gzip | `app.js` 343478 → **88924** 字节（26%） |
+| 数据库 | `integrity_check=ok`、users=1、project_owners=13 |
+| 项目目录 | 13 个 |
+| 连续 3 次请求 | 均 200，无抖动 |
+
+### schema 自动从 v5 升到 v6——是纯增表，可安全迁移
+
+代码里 `PRAGMA user_version=6` 两处（建库 + 升级路径），内容都只有：
+
+```sql
+CREATE TABLE IF NOT EXISTS user_endpoints (...);
+```
+
+**不 ALTER 任何既有表，只新增一张 `user_endpoints`**（存用户自带模型端点）。
+所以线上库迁过去不会动到既有数据，风险很低。
+
+### 一个待确认的小问题
+
+部署目录里出现了 `tests/`，但上次同步是排除它的（部署不需要跑测试）。
+它不影响运行，只是让体积从 42M 变成 43M。下次同步前可以确认是否要排除。
+
+### 尚未验证的
+
+- **真实登录链路**：cloud 模式要邮箱验证码，本地没法完整走（需要云端下发）。
+  因此「登录 → 管理入口出现 → 进项目」这一段只验到 `/api/auth/options`
+  与各个 401，没有走通端到端。
+- **AI 功能**：`TOKENDANCE_API_KEY` 已配，但没发起真实模型调用（会消耗额度）。
