@@ -238,8 +238,8 @@ flowchart TB
 ### 方式二：命令行
 
 ```powershell
-git clone https://github.com/weimeng09280929/scientific-agent.git
-cd scientific-agent
+git clone https://github.com/weimeng09280929/Traily.git
+cd Traily
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
 

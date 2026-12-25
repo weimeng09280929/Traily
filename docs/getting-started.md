@@ -13,8 +13,8 @@
 **第一步：下载代码并创建独立环境。**
 
 ```bash
-git clone https://github.com/weimeng09280929/scientific-agent.git
-cd scientific-agent
+git clone https://github.com/weimeng09280929/Traily.git
+cd Traily
 python -m venv venv
 ```
 
@@ -114,7 +114,7 @@ python -m tools.serve_local --mode accounts --port 8077 --allow-registration
 
 ```text
 请帮我安装 Scientific Agent：
-https://github.com/weimeng09280929/scientific-agent
+https://github.com/weimeng09280929/Traily
 
 使用默认 main 分支中的最新发布版本。
 
