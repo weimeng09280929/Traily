@@ -200,11 +200,12 @@ def call_source(
             "available",
             "error",
             "error_class",
+            "degraded",
             "retryable",
             "retry_after_seconds",
             "attempts",
         ):
-            setattr(outcome, key, getattr(papers, key))
+            setattr(outcome, key, getattr(papers, key, ""))
         parse_issues += papers.parse_errors
         outcome.status = (
             "error" if papers.status == "error" else "ok" if normalized else "zero"
@@ -213,9 +214,12 @@ def call_source(
         outcome.raw_count = len(papers or [])
         outcome.status = "ok" if normalized else "error" if parse_issues else "zero"
     if parse_issues:
-        outcome.degraded = f"{parse_issues} 条结果解析失败，" + (
+        # 解析失败与来源自身的降级说明可以同时成立（例如既有坏条目、又有
+        # 被合并的重复记录），拼接而不是覆盖，避免信息丢失。
+        note = f"{parse_issues} 条结果解析失败，" + (
             "已保留可读取的资料" if normalized else "没有可纳入的有效资料"
         )
+        outcome.degraded = f"{note}；{outcome.degraded}" if outcome.degraded else note
         if not normalized:
             outcome.status = "error"
         outcome.error_class = "parse_error"

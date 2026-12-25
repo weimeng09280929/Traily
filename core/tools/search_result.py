@@ -76,6 +76,10 @@ class SearchResults(list):
         self.parse_errors = parse_errors
         self.error_class = "parse_error" if parse_errors else ""
         self.error = f"{parse_errors} 条来源记录无法解析" if parse_errors else ""
+        # 降级说明：说明「结果可用但不完整」的原因（如合并了重复记录）。
+        # 必须是正式属性而不是调用方临时 setattr——``call_source`` 只按白名单
+        # 取值，动态属性会被丢掉，前端就再也看不到这条信息。
+        self.degraded = ""
         self.retryable = False
         self.retry_after_seconds = None
         self.http_status = getattr(response, "status_code", None)

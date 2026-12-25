@@ -270,3 +270,117 @@ def test_build_year_filter_makes_valid_field_filters():
     both = sv.build_year_filter(2020, 2024)
     assert [f["operator"] for f in both] == ["FILTER_OP_GTE", "FILTER_OP_LTE"]
     assert sv.build_year_filter(None, None) == []
+
+
+# ---------------------------------------------------------------------------
+# 排序与去重：这两条是"看起来像正常结果"的错，必须锁住
+# ---------------------------------------------------------------------------
+
+
+def test_meta_search_must_not_send_sort(monkeypatch):
+    """检索来源适配器不能给 meta-search 传 sort。
+
+    这是实测踩出来的坑，代价很高：一旦传 ``sort``，``query`` 就退化成
+    「宽松命中过滤」，服务端返回的是该过滤集里按字段排序的前 N 条，而不是
+    与查询最相关的 N 条。实测同一 query「backdoor undetectable federated
+    learning」：
+
+    - 不传 sort → BaFFLe / RBBD / Silent Poisoning（真正相关）；
+    - 传 citation_count 降序 → ResNet / Random Forests / LSTM / U-Net
+      （被引几十万，与联邦学习后门攻击毫无关系）。
+
+    最麻烦的是它**看起来完全正常**：status=ok、条数正确、摘要齐全，只有把
+    标题逐条读一遍才发现全错。用「backdoor attack federated learning」
+    这个查询时恰好还能返回相关内容，所以早期验证没抓到。
+
+    因此这里断言的是「压根不能传」，而不是「传了效果差一点」。
+    """
+    from core.tools import sciverse_source as src
+
+    captured = {}
+
+    def fake_meta(**kwargs):
+        captured.update(kwargs)
+        return sv.SearchResults()
+
+    monkeypatch.setattr(src, "search_meta_results", fake_meta)
+    monkeypatch.setattr(src, "is_available", lambda: True)
+    src.search_sciverse("federated backdoor detection", max_results=5)
+
+    assert "sort" not in captured, (
+        "传 sort 会让 query 退化成宽松过滤，返回被引最高的一批无关经典论文"
+    )
+
+
+def test_supplement_records_of_same_paper_are_merged(monkeypatch):
+    """同一篇论文的补充材料（.s001/.s002）要并掉，不能算三项独立证据。
+
+    实测数据：``10.1021/acsami.9b03726`` 的正文与两份 supporting information
+    被服务端当三条记录返回，标题几乎逐字相同。用户看到三行会误以为是三项
+    独立证据——这比「少一条结果」更有害。
+    """
+    from core.tools import sciverse_source as src
+
+    def ev(doi, title, cite=0):
+        return sv.SciverseEvidence(
+            doc_id="", unique_id=f"paper:{doi}", title=title,
+            doi=doi, citation_count=cite, year=2019,
+        )
+
+    rows = [
+        ev("10.1021/acsami.9b03726.s001", "Stable Cycling LithiumSulfur Solid Batteries", 0),
+        ev("10.1021/acsami.9b03726.s002", "Stable Cycling LithiumSulfur Solid Batteries", 0),
+        # 正文 DOI：被引最高，应该被保留为唯一代表。
+        ev("10.1021/acsami.9b03726", "Stable Cycling Lithium–Sulfur Solid Batteries", 108),
+        ev("10.1016/j.ensm.2020.01.019", "Atomic layer deposition for improved lithiophilicity", 75),
+    ]
+
+    monkeypatch.setattr(src, "is_available", lambda: True)
+    monkeypatch.setattr(
+        src, "search_meta_results",
+        lambda **kwargs: sv.SearchResults(
+            rows, raw_count=len(rows),
+            response=_fake_response(),
+        ),
+    )
+    result = src.search_sciverse("solid electrolyte", max_results=10)
+
+    # 三条补充材料记录并成一条，加上另一篇共 2 条。
+    assert len(result) == 2
+    dois = {e.doi for e in result}
+    assert "10.1021/acsami.9b03726" in dois
+    # 保留的是被引最高的正文版，不是零被引的补充材料。
+    assert not any("s001" in (d or "") or "s002" in (d or "") for d in dois)
+    # 合并要留下可核对的说明，不能静默少给结果。
+    assert "重复" in result.degraded
+
+
+def test_missing_title_counts_as_parse_error_not_duplicate(monkeypatch):
+    """缺标题算解析失败、不算重复——两者混在一起会让提示词不达意。"""
+    from core.tools import sciverse_source as src
+
+    rows = [
+        sv.SciverseEvidence(title="", doi="10.1/a"),
+        sv.SciverseEvidence(title="Real Paper", doi="10.1/b"),
+    ]
+    monkeypatch.setattr(src, "is_available", lambda: True)
+    monkeypatch.setattr(
+        src, "search_meta_results",
+        lambda **kwargs: sv.SearchResults(
+            rows, raw_count=len(rows), response=_fake_response()),
+    )
+    result = src.search_sciverse("query", max_results=10)
+    assert len(result) == 1
+    assert result.parse_errors == 1
+    assert result.status == "partial"
+    # 没有重复记录，就不该冒出「已合并重复」的说明。
+    assert "重复" not in (result.degraded or "")
+
+
+def _fake_response():
+    import requests
+    resp = requests.Response()
+    resp.status_code = 200
+    resp._content = b"{}"
+    resp.sra_call_info = [{"host": "api.sciverse.space", "http_status": 200}]
+    return resp

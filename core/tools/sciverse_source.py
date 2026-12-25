@@ -35,6 +35,7 @@ Sciverse 在 ``DEFAULT_SOURCES`` 里是可选源，缺它时其他源照常工�
 from __future__ import annotations
 
 import logging
+import re
 
 from core.tools.sciverse_search import (
     build_year_filter,
@@ -44,6 +45,37 @@ from core.tools.sciverse_search import (
 from core.tools.search_result import SearchResults, error_details
 
 logger = logging.getLogger(__name__)
+
+# 补充材料 / 分册的 DOI 后缀：``10.1021/acsami.9b03726.s001``。
+# 它和正文 DOI ``10.1021/acsami.9b03726`` 是同一篇论文。
+_SUPPLEMENT_SUFFIX = re.compile(r"\.s\d{1,3}$", re.I)
+
+
+def _dedupe_key(evidence) -> str:
+    """同一篇论文的稳定去重键。
+
+    为什么需要单独一层：``meta-search`` **不返回 doc_id**（只有 agentic-search
+    有），所以没法用文档 ID 去重。实测服务端会把一篇论文的补充材料作为独立
+    记录返回，DOI 只多一个 ``.s001`` 后缀、标题几乎逐字相同：
+
+        10.1021/acsami.9b03726.s001  "Stable Cycling LithiumSulfur Solid Batteries"
+        10.1021/acsami.9b03726.s002  "Stable Cycling LithiumSulfur Solid Batteries"
+        10.1021/acsami.9b03726       "Stable Cycling Lithium–Sulfur Solid Batteries"
+
+    不去重的话，一篇论文在候选里出现三次，用户会误当成三项独立证据。
+
+    优先级：剥掉补充材料后缀的 DOI → 原始 DOI → unique_id → 规范化标题。
+    退化到标题是最后兜底：宁可偶尔多留一条，也不要因缺标识把不同研究并掉。
+    """
+    doi = (evidence.doi or "").strip().lower()
+    if doi:
+        base = _SUPPLEMENT_SUFFIX.sub("", doi)
+        return f"doi:{base}" if base else f"doi:{doi}"
+    if evidence.unique_id:
+        return f"uid:{evidence.unique_id.strip().lower()}"
+    # 标题兜底：只做去空白与大小写归一，不做相似度匹配——
+    # 相似标题可能是不同研究，不能因此合并。
+    return "title:" + re.sub(r"\s+", " ", (evidence.title or "").strip().lower())
 
 
 def search_sciverse(
@@ -88,8 +120,20 @@ def search_sciverse(
         results = search_meta_results(
             query=query,
             filters=filters or None,
-            # 按被引降序：候选论文先看影响力高的，与 arxiv「最新优先」互补。
-            sort=[{"field": "citation_count", "order": "SORT_ORDER_DESC"}],
+            # **不要传 sort**。这是实测踩出来的坑，不是保守选择。
+            #
+            # 一旦传 sort，``query`` 就退化成「宽松命中过滤」，服务端返回的是
+            # 该过滤集里按指定字段排序的前 N 条，而不是与查询最相关的前 N 条。
+            # 实测同一个 query：
+            #   - 不传 sort：BaFFLe / RBBD / Silent Poisoning 等高相关论文；
+            #   - 传 citation_count 降序：ResNet / Random Forests / LSTM /
+            #     U-Net —— 被引几十万的经典论文，与「联邦学习后门攻击」无关。
+            # 更麻烦的是它**看起来像正常的零结果**：状态 ok、条数正确、摘要齐全，
+            # 只有把标题读一遍才发现全错。用「backdoor attack federated
+            # learning」这个查询时恰好还能返回相关内容，所以早期测试没抓到。
+            #
+            # 需要按影响力筛选时，应在拿到相关性结果之后再排（见 rank_candidates），
+            # 不能用 sort 替换相关性检索本身。
             max_results=max(1, min(int(max_results), 200)),
             source_subquery=source_subquery,
             timeout=timeout,
@@ -103,18 +147,43 @@ def search_sciverse(
         results.status = "error"
         return results
 
-    # 没标题的条目对候选发现没有价值：后续筛选只能靠标题和摘要，
-    # 留着只会让「零可读资料」的统计失真。这类条目计入 parse_errors，
-    # 这样 call_source 才会把它翻成「N 条结果解析失败」的降级说明。
-    kept = [ev for ev in results if (ev.to_meta_dict().get("title") or "").strip()]
-    dropped = len(results) - len(kept)
-    if dropped:
-        results.parse_errors += dropped
+    # ① 没标题的条目对候选发现没有价值：后续筛选只能靠标题和摘要，
+    #    留着只会让「零可读资料」的统计失真。这类条目计入 parse_errors，
+    #    这样 call_source 才会把它翻成「N 条结果解析失败」的降级说明。
+    # ② 同一篇论文的补充材料会作为独立记录返回（DOI 带 .s001/.s002 后缀），
+    #    标题几乎一模一样。它们不是不同研究，必须并掉——否则一篇论文在候选
+    #    列表里出现三次，用户会误以为是三项独立证据。保留被引最高的那条
+    #    （通常是不带后缀的正文 DOI），其余作为重复计数。
+    kept: list = []
+    seen: dict[str, int] = {}       # 去重键 -> kept 中的下标
+    duplicates = 0
+    for evidence in results:
+        title = (evidence.title or "").strip()
+        if not title:
+            # 缺标题的条目算解析失败，不计入重复。
+            results.parse_errors += 1
+            continue
+        key = _dedupe_key(evidence)
+        if key in seen:
+            # 同一篇论文再来一次：只按被引数择优，不新增第二份。
+            index = seen[key]
+            if (evidence.citation_count or 0) > (kept[index].citation_count or 0):
+                kept[index] = evidence
+            duplicates += 1
+            continue
+        seen[key] = len(kept)
+        kept.append(evidence)
+
     del results[:]
     results.extend(kept)
     if kept:
-        # 有可用条目就算 ok；坏条目已经记在 parse_errors / degraded 里。
+        # 有可用条目就算 ok；坏条目记在 parse_errors，重复条目记在 degraded。
+        # 重复**不算解析失败**：那是服务端把补充材料当独立记录返回，
+        # 不是我们解不开的数据，混进 parse_errors 会让「N 条解析失败」的
+        # 提示词不达意。
         results.status = "partial" if results.parse_errors else "ok"
+        if duplicates:
+            results.degraded = f"已合并 {duplicates} 条同一论文的重复记录"
     else:
         # 全部被丢弃：要么真的零结果，要么返回的全是无效条目。
         results.status = "error" if results.parse_errors else "zero"
