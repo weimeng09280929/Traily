@@ -2866,3 +2866,115 @@ if "failed_precondition" in lowered or "账号不存在" in text ...:
   后来的人容易误以为前端该有。建议加注释标注或删掉。
 - `auth_options` 的 `"email_verification_required": False` 是过时字段
   （cloud 注册明明强制验证码）。前端没读它，无故障，但会误导。
+
+---
+
+## 2026-12-25 17:30 跑测试的正确姿势：`SRA_AUTH_MODE=local` 不加就大面积假失败
+
+### 症状
+
+跑 `tests/test_research_scope.py`，**18 failed / 20 passed**。第一反应是
+「刚才的改动坏了什么」，但对照过才知道：**提交前也是 18 failed / 20 passed**，
+一个数字都没变。
+
+失败形态都是同一个：
+
+```
+assert 401 == 200
+where 401 = put('/api/projects/legacy-scope-fixture/workspace/brief', ...)
+```
+
+### 根因
+
+`web/api.py:312`：
+
+```python
+_AUTH_MODE = os.environ.get("SRA_AUTH_MODE", "accounts").strip().lower()
+```
+
+**默认值是 `accounts`**。而 `test_research_scope.py` 的 `scoped_api` 夹具
+只 monkeypatch 了 `_CONFIG` / `_PROJECTS`，**没有设认证模式、也没有登录**。
+于是所有项目级路由都被当成本机账号库模式下的匿名请求，一律 401。
+
+加上 `SRA_AUTH_MODE=local` 就好：
+
+| 命令 | 结果 |
+| --- | --- |
+| `pytest tests/test_research_scope.py` | **18 failed / 20 passed** ❌ |
+| `SRA_AUTH_MODE=local pytest tests/test_research_scope.py` | **38 passed** ✅ |
+
+再跑同一批（section_chunks + rerank + research_scope + sciverse + major_catalog）：
+
+```
+SRA_AUTH_MODE=local ... 5 个文件 → 95 passed
+```
+
+**这才是真正的基线。** 之前记忆里那个「112 passed」就是这么来的，
+但没记下前提条件，所以下次跑还是会被 18 条红搞懵。
+
+### 教训
+
+**跑回归必须带上模式前缀。** 现状是：
+
+```bash
+# 业务逻辑测试（项目、检索、分段、重排…）
+SRA_AUTH_MODE=local PYTHONPATH=. ./venv/Scripts/python.exe -m pytest <files>
+
+# 认证相关测试自己会设模式（fixture 里 setenv），不用加前缀
+PYTHONPATH=. ./venv/Scripts/python.exe -m pytest tests/test_local_account_isolation.py
+```
+
+漏了前缀不会「报错」，只会**静默地给你一堆 401 假失败**——这比报错更坑，
+因为你会以为是自己刚改坏了。这次就是靠「提交前/提交后跑同一批、数字完全
+相同」才排除掉自己，多花了 20 分钟。所以：**先建基线，再归因**。
+
+### 另外两个这次查清的既有缺陷（未修，已记录）
+
+**① `NAVIGATION.shortcuts` 未定义，键盘导航整体失效**
+
+`web/static/app.js:551` 在模块顶层注册键盘监听，直接读
+`NAVIGATION.shortcuts`；而 `research-navigation.js` 在 `index.html` 里是
+`<script type="text/plain" data-account-script>` —— 登录后才由
+`local-auth.js` 动态加载。所以登录那一刻 `NAVIGATION` 还是 `undefined`：
+
+```
+仅登录产生的 JS 错误: ["Cannot read properties of undefined (reading 'shortcuts')"]
+```
+
+实测：**什么都不做、只登录，这个错必然出现**。影响数字键 1-9 快速导航
+和帮助面板（`renderNavigationHelp` 同样会炸）。不影响账号功能，所以
+本次没动，但这是个用户能感知的真 bug。
+
+**② 一批浏览器测试脚本的选择器已过期**
+
+`tests/local_account_browser.cjs` 用：
+
+```js
+await page.locator('input[name=email]').fill(email);
+```
+
+登录页改成 `login` / `register` / `forgot` 三个 `.account-view` 之后，
+同一个页面里有 **4 个** `input[name=email]`（三个视图 + 注册弹窗），
+Playwright 的 strict mode 直接抛「resolved to 4 elements」。
+
+这个脚本最后一次改动是 `5e3c6bd`（2026-11-24），之后登录页改版没同步。
+属于测试过期，**不是功能坏了**——新写的 `tests/add_account_browser.cjs`
+用 `.account-view[data-view="login"]` 限定 scope 就正常。
+
+同类过期还有 `tests/local_registration_browser.cjs`（找「注册新账号」按钮，
+实际文案是「立即注册」）。这批脚本要整体过一遍，暂记为待办。
+
+### 新增的浏览器验收
+
+`tests/add_account_browser.cjs`，走真实点击链路：
+
+| 断言 | 结果 |
+| --- | --- |
+| 「＋ 添加账号」按钮可见 | ✅ |
+| 点开、填表、提交 → `/api/auth/accounts/add` 返回 **200** | ✅ |
+| 切到新账号（页面 reload 后邮箱变更） | ✅ |
+| 原账号仍在切换列表 `['tester-a@example.com']` | ✅ |
+| 点回去能切回原账号 | ✅ |
+
+它按错误内容放行 `shortcuts` 那一条已知问题，其余 JS 错误仍然判失败——
+这样既不被既有缺陷挡住，又不会放过新引入的错误。
