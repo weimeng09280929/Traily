@@ -377,6 +377,174 @@ def test_missing_title_counts_as_parse_error_not_duplicate(monkeypatch):
     assert "重复" not in (result.degraded or "")
 
 
+# ---------------------------------------------------------------------------
+# 同题重复：第 1 段按 DOI/uid 建键分不开的三种情况
+#
+# 这里锁的都是**真实样本**。共同点是「status=ok、条数正确、标题读起来像同一篇」，
+# 所以只能在去重环节发现——没有异常、没有 error_class，纯粹是候选列表虚胖。
+# ---------------------------------------------------------------------------
+
+
+def _run_source(monkeypatch, rows):
+    """把 rows 喂给 search_sciverse，返回结果（零网络）。"""
+    from core.tools import sciverse_source as src
+
+    monkeypatch.setattr(src, "is_available", lambda: True)
+    monkeypatch.setattr(
+        src, "search_meta_results",
+        lambda **kwargs: sv.SearchResults(
+            rows, raw_count=len(rows), response=_fake_response()),
+    )
+    return src.search_sciverse("query", max_results=10)
+
+
+HALLU_TITLE = (
+    "Reducing Hallucinations of Medical Multimodal Large Language Models "
+    "with Visual Retrieval-Augmented Generation"
+)
+
+
+def test_same_title_with_and_without_doi_merged(monkeypatch):
+    """最坏样本：同一篇论文 4 条，1 条有 DOI、3 条没有 → 必须并成 1 条。
+
+    这是 ``_dedupe_key`` 单独做不到的典型：有 DOI 的键是
+    ``doi:10.48550/arxiv.2502.15040``，没有 DOI 的三条各自按不同的
+    ``unique_id`` 建 ``uid:paper:...``，四个键互不相同，一篇论文在候选里
+    出现四行。
+    """
+    rows = [
+        sv.SciverseEvidence(
+            unique_id="paper:h1", title=HALLU_TITLE,
+            doi="10.48550/arxiv.2502.15040", citation_count=12, year=2025,
+        ),
+        sv.SciverseEvidence(unique_id="paper:h2", title=HALLU_TITLE, doi=None),
+        sv.SciverseEvidence(unique_id="paper:h3", title=HALLU_TITLE, doi=None),
+        sv.SciverseEvidence(unique_id="paper:h4", title=HALLU_TITLE, doi=None),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 1
+    # 保留的那条应是带 DOI 的，DOI 不能因为合并而丢掉。
+    assert result[0].doi == "10.48550/arxiv.2502.15040"
+    assert "重复" in (result.degraded or "")
+
+
+def test_same_title_without_any_doi_merged(monkeypatch):
+    """两条都没有 DOI、``unique_id`` 也不同的同题记录，仍要并成 1 条。
+
+    没有 DOI 时第 1 段只能按 ``unique_id`` 建键，而服务端给同一篇论文的
+    多条记录会分配不同 ``unique_id``，于是同题记录全部漏过。
+    """
+    title = "Stable Cycling of Lithium-Sulfur Solid-State Electrolytes"
+    rows = [
+        sv.SciverseEvidence(unique_id="paper:e1", title=title, doi=None, citation_count=3),
+        sv.SciverseEvidence(unique_id="paper:e2", title=title, doi=None, citation_count=9),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 1
+    # 组内保留被引最高的那条。
+    assert result[0].citation_count == 9
+    assert "重复" in (result.degraded or "")
+
+
+def test_doi_with_pdf_suffix_merged(monkeypatch):
+    """DOI 带落地页后缀 ``/pdf`` 时是同一个 DOI，不能算两条。
+
+    实测样本：``10.1051/itmconf/20258001035/pdf`` 与
+    ``10.1051/itmconf/20258001035`` 被服务端当两个 DOI 返回，
+    去重键因此不同。
+    """
+    title = "A Study on Conference Proceedings Metadata Ingestion"
+    rows = [
+        sv.SciverseEvidence(
+            unique_id="paper:p1", title=title,
+            doi="10.1051/itmconf/20258001035/pdf", citation_count=1,
+        ),
+        sv.SciverseEvidence(
+            unique_id="paper:p2", title=title,
+            doi="10.1051/itmconf/20258001035", citation_count=4,
+        ),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 1
+    # 后缀被剥掉，留下的是 DOI 主体。
+    assert result[0].doi == "10.1051/itmconf/20258001035"
+    assert "重复" in (result.degraded or "")
+
+
+def test_version_pair_with_different_dois_is_preserved(monkeypatch):
+    """同题异 DOI 的版本对**必须保留两条**——这是有意不合并的。
+
+    DistDGL 会议版与 arXiv 预印本标题逐字相同，但 DOI 不同：
+
+        10.1109/ia351965.2020.00011   （会议版）
+        10.48550/arxiv.2010.05337     （预印本）
+
+    用户需要知道手里这份是哪个版本。若把「无 DOI 时退到标题」塞进
+    ``_dedupe_key``，这一对就会被并掉——本条用例就是防止那次改动回潮。
+    """
+    title = "DistDGL: Distributed Graph Neural Network Training for Billion-Scale Graphs"
+    rows = [
+        sv.SciverseEvidence(
+            unique_id="paper:d1", title=title,
+            doi="10.1109/ia351965.2020.00011", citation_count=120,
+        ),
+        sv.SciverseEvidence(
+            unique_id="paper:d2", title=title,
+            doi="10.48550/arxiv.2010.05337", citation_count=340,
+        ),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 2, "版本对不能被标题合并掉"
+    assert {e.doi for e in result} == {
+        "10.1109/ia351965.2020.00011",
+        "10.48550/arxiv.2010.05337",
+    }
+    # 没有发生合并，就不该出现「已合并重复」的说明。
+    assert "重复" not in (result.degraded or "")
+
+
+def test_different_titles_are_not_merged(monkeypatch):
+    """标题不同绝不合并——只做**完全归一相同**的判定，不做相似度匹配。
+
+    两条都没有 DOI 时如果按相似度合并，不同研究会被并成一条，
+    这比多留一条重复严重得多。
+    """
+    rows = [
+        sv.SciverseEvidence(unique_id="paper:a1", title="Federated Learning with Differential Privacy", doi=None),
+        sv.SciverseEvidence(unique_id="paper:a2", title="Federated Learning without Differential Privacy", doi=None),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 2
+    assert "重复" not in (result.degraded or "")
+
+
+def test_title_merge_does_not_pollute_parse_errors(monkeypatch):
+    """卡片上的两条契约要同时成立：合并计入 degraded，缺标题计入 parse_errors。
+
+    混在一起会让提示词不达意——「1 条解析失败」和「1 条同一论文重复」
+    对用户是两件事，前者要修解析，后者是服务端行为。
+    """
+    title = "Graph Neural Networks for Molecular Property Prediction"
+    rows = [
+        # 缺标题：算解析失败，不参与标题合并。
+        sv.SciverseEvidence(title="", doi="10.9/none"),
+        sv.SciverseEvidence(unique_id="paper:g1", title=title, doi="10.9/g1"),
+        sv.SciverseEvidence(unique_id="paper:g2", title=title, doi=None),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 1
+    assert result.parse_errors == 1
+    # 重复不算解析失败，两者互不污染。
+    assert "已合并" in (result.degraded or "")
+    assert result.status == "partial"
+
+
 def _fake_response():
     import requests
     resp = requests.Response()
@@ -384,3 +552,76 @@ def _fake_response():
     resp._content = b"{}"
     resp.sra_call_info = [{"host": "api.sciverse.space", "http_status": 200}]
     return resp
+
+
+# ---------------------------------------------------------------------------
+# 中文标题：归一化必须保留汉字
+# ---------------------------------------------------------------------------
+
+
+def test_chinese_titles_are_not_collapsed_to_ascii_fragments(monkeypatch):
+    """中文标题归一时必须保留汉字，不能只剩英文片段。
+
+    这是个真实踩过的坑：``_normalized_title`` 最初写成 ``[^a-z0-9]+``，
+    汉字全被当噪声抹掉，于是
+
+        基于GPU的分子动力学势函数及结构特征量模拟系统 -> "gpu"
+        基于GPU的深度学习推荐系统优化算法研究         -> "gpu"
+
+    两篇毫无关系的中文论文归一出同一个键，**被静默合并成一条**，用户少看到
+    一篇文献且完全无从察觉。纯中文标题则被抹成空串、直接跳过标题合并，
+    导致中文重复永远修不掉——两个方向都错。
+
+    sciverse 的中文检索是真实场景（phase_a 里 5 组中文查询全部 count=10），
+    这些标题里就有重复（「习惯性遗忘:大语言模型幻觉的结构性根源」出现两次），
+    所以这条不是理论边界。
+    """
+    from core.tools.sciverse_source import _normalized_title
+
+    left = sv.SciverseEvidence(
+        title="基于GPU的分子动力学势函数及结构特征量模拟系统")
+    right = sv.SciverseEvidence(
+        title="基于GPU的深度学习推荐系统优化算法研究")
+
+    # 归一后仍保留汉字差异，不能都塌成 "gpu"。
+    assert _normalized_title(left) != _normalized_title(right)
+    assert "分子动力学" in _normalized_title(left)
+    assert "深度学习" in _normalized_title(right)
+    # 纯中文标题不能被抹成空串，否则跳过合并、中文重复永不合。
+    assert _normalized_title(sv.SciverseEvidence(title="锂硫固态电池循环稳定性研究"))
+
+
+def test_different_chinese_papers_are_not_merged(monkeypatch):
+    """两篇不同的中文论文（都含 GPU）绝不能被合并。
+
+    这是上一条的端到端版本：直接走 search_sciverse 全流程，断言合并条数为 0。
+    只测 _normalized_title 不够——万一 _merge_by_identical_title 的调用方式
+    变了，单测仍会绿而真实行为已经错了。
+    """
+    rows = [
+        sv.SciverseEvidence(unique_id="paper:z1", doi=None,
+                            title="基于GPU的分子动力学势函数及结构特征量模拟系统",
+                            citation_count=5),
+        sv.SciverseEvidence(unique_id="paper:z2", doi=None,
+                            title="基于GPU的深度学习推荐系统优化算法研究",
+                            citation_count=9),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 2, "不同的中文论文被误合并了"
+    assert "重复" not in (result.degraded or "")
+
+
+def test_duplicate_chinese_paper_is_merged(monkeypatch):
+    """同一篇中文论文的重复记录要能合并（修复前因归一成空串而永远合不掉）。"""
+    title = "锂硫固态电池循环稳定性研究"
+    rows = [
+        sv.SciverseEvidence(unique_id="paper:c1", doi="10.1/lis", title=title,
+                            citation_count=3),
+        sv.SciverseEvidence(unique_id="paper:c2", doi=None, title=title,
+                            citation_count=9),
+    ]
+    result = _run_source(monkeypatch, rows)
+
+    assert len(result) == 1, "同一篇中文论文的重复记录没有被合并"
+    assert "重复" in (result.degraded or "")

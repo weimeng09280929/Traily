@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 
 from core.tools.sciverse_search import (
     build_year_filter,
@@ -49,6 +50,25 @@ logger = logging.getLogger(__name__)
 # 补充材料 / 分册的 DOI 后缀：``10.1021/acsami.9b03726.s001``。
 # 它和正文 DOI ``10.1021/acsami.9b03726`` 是同一篇论文。
 _SUPPLEMENT_SUFFIX = re.compile(r"\.s\d{1,3}$", re.I)
+
+# DOI 的**渲染/落地页后缀**：``10.1051/itmconf/20258001035/pdf``。
+# 服务端有时把落地页路径拼在 DOI 后面当 DOI 返回，于是同一个 DOI 出现两种
+# 写法，去重键不同、结果里留两条。实测命中的是 ``/pdf``；``/full``、
+# ``/abstract``、``/html`` 是同一类落地页视图，一并剥掉。
+#
+# 剥之前必须确认「剥完仍像合法 DOI」：DOI 的前缀固定是 ``10.<注册号>/``，
+# 所以剥完只要还匹配 ``^10\.\d{4,9}/.+`` 就说明剥掉的是后缀而不是 DOI 主体
+# （例如 ``10.1000/pdf`` 这种把 pdf 当后缀名用的合法 DOI 不会被误剥成空）。
+_RENDER_SUFFIX = re.compile(r"/(?:pdf|full|abstract|html|epdf|fulltext)$", re.I)
+_DOI_SHAPE = re.compile(r"^10\.\d{4,9}/\S+$")
+
+
+def _strip_doi_render_suffix(doi: str) -> str:
+    """剥掉 DOI 尾部的落地页后缀；剥完不像 DOI 就原样返回。"""
+    stripped = _RENDER_SUFFIX.sub("", doi)
+    if stripped and stripped != doi and _DOI_SHAPE.match(stripped):
+        return stripped
+    return doi
 
 
 def _dedupe_key(evidence) -> str:
@@ -64,18 +84,122 @@ def _dedupe_key(evidence) -> str:
 
     不去重的话，一篇论文在候选里出现三次，用户会误当成三项独立证据。
 
-    优先级：剥掉补充材料后缀的 DOI → 原始 DOI → unique_id → 规范化标题。
+    优先级：剥掉补充材料 / 渲染后缀的 DOI → 原始 DOI → unique_id → 规范化标题。
     退化到标题是最后兜底：宁可偶尔多留一条，也不要因缺标识把不同研究并掉。
+
+    Warning:
+        这里**刻意不**在「有 unique_id 但没 DOI」时退到标题。同题不同版本
+        （DistDGL 会议版 ``10.1109/ia351965.2020.00011`` 与预印本
+        ``10.48550/arxiv.2010.05337``，标题逐字相同）必须各自保留，否则
+        用户看不出手里这份是会议版还是预印本。缺 DOI 的重复由
+        :func:`_merge_by_identical_title` 单独处理，那里有「至多一条有 DOI」
+        这个更严格的合并前提。
     """
     doi = (evidence.doi or "").strip().lower()
     if doi:
-        base = _SUPPLEMENT_SUFFIX.sub("", doi)
+        base = _strip_doi_render_suffix(_SUPPLEMENT_SUFFIX.sub("", doi))
         return f"doi:{base}" if base else f"doi:{doi}"
     if evidence.unique_id:
         return f"uid:{evidence.unique_id.strip().lower()}"
     # 标题兜底：只做去空白与大小写归一，不做相似度匹配——
     # 相似标题可能是不同研究，不能因此合并。
     return "title:" + re.sub(r"\s+", " ", (evidence.title or "").strip().lower())
+
+
+# 比对标题用的归一：NFKC 折叠连字（``Organosulﬁde`` → ``Organosulfide``）
+# 与全角标点，再把所有非字母数字压成单空格。
+# 只用于「判定两条记录是否同一篇」，不参与 _dedupe_key 的建键逻辑。
+#
+# 正则必须用 ``[^\w]+``（Unicode 感知），**不能**写成 ``[^a-z0-9]+``。
+# 踩过的坑：``[^a-z0-9]+`` 会把汉字全部当噪声抹掉，导致
+#   「基于GPU的分子动力学势函数…」→ ``"gpu"``
+#   「基于GPU的深度学习推荐系统…」→ ``"gpu"``
+# 两篇完全不同的中文论文归一出同一个键，被静默合并成一条、丢掉一篇。
+# 纯中文标题则被抹成空串，直接跳过标题合并——中文重复永远修不掉。
+# 同一仓库的 ``core/research_tasks/normalize.py`` 用的就是 ``[^\w]+``，照它来。
+_TITLE_NOISE = re.compile(r"[^\w]+", re.UNICODE)
+_LIGATURES = (
+    ("\ufb00", "ff"), ("\ufb01", "fi"), ("\ufb02", "fl"),
+    ("\ufb03", "ffi"), ("\ufb04", "ffl"),
+)
+
+
+def _normalized_title(evidence) -> str:
+    """把标题归一成可精确比较的形式（空标题返回空串）。"""
+    title = unicodedata.normalize("NFKC", (evidence.title or "")).lower()
+    for ligature, replacement in _LIGATURES:
+        title = title.replace(ligature, replacement)
+    return _TITLE_NOISE.sub(" ", title).strip()
+
+
+def _merge_by_identical_title(kept: list) -> tuple[list, int]:
+    """第二段判定：把「同题、且至多一条有 DOI」的记录并成一条。
+
+    为什么必须在 ``_dedupe_key`` 之外单独做
+    --------------------------------------
+    第 1 段按 DOI/uid 建键，天然分不开这三种情况（实测 8 个样本全部命中）：
+
+    1. 一条有 DOI、一条没有 → ``doi:xxx`` vs ``uid:paper:xxx``，永远不同键；
+    2. 两条都没有 DOI       → 各自按不同 ``unique_id`` 分键；
+    3. DOI 带落地页后缀     → 第 1 段已处理（见 ``_strip_doi_render_suffix``）。
+
+    但**不能**把这些情况塞进 ``_dedupe_key`` 的「无 DOI 退到标题」，因为那会
+    把同题异 DOI 的版本对也一起并掉：
+
+        DistDGL 会议版  doi=10.1109/ia351965.2020.00011
+        DistDGL 预印本  doi=10.48550/arxiv.2010.05337
+
+    两者标题逐字相同，却是有意要分开保留的（用户需要知道是哪个版本）。所以
+    这里加一条硬前提：**两条都有 DOI 且 DOI 不同 → 一律不合并**。只有
+    「同题 + 至多一条有 DOI」才合并，那种情况下不存在可丢失的版本信息。
+
+    Args:
+        kept: 第 1 段去重后的记录列表（保持原顺序）。
+
+    Returns:
+        ``(合并后的列表, 合并条数)``。顺序按每组第一次出现的位置，组内保留
+        被引数最高的一条。
+    """
+    groups: dict[str, int] = {}      # 归一化标题 -> merged 中的下标
+    merged: list = []
+    merged_dois: list[str] = []      # 与 merged 平行的 DOI（已归一）
+    for evidence in kept:
+        title_key = _normalized_title(evidence)
+        doi = _strip_doi_render_suffix(
+            _SUPPLEMENT_SUFFIX.sub("", (evidence.doi or "").strip().lower())
+        )
+        if not title_key or title_key not in groups:
+            # 空标题不参与标题合并：它连「是不是同一篇」都无从判断，
+            # 交给上层按解析失败处理（见 search_sciverse 的空标题分支）。
+            if title_key:
+                groups[title_key] = len(merged)
+            merged.append(evidence)
+            merged_dois.append(doi)
+            continue
+        index = groups[title_key]
+        existing_doi = merged_dois[index]
+        if doi and existing_doi and doi != existing_doi:
+            # 版本对：两条都有 DOI 且不同，有意分开保留。
+            # 注意此时仍要把这条放进 groups 之外——它不能覆盖已有标题键，
+            # 否则后续同题记录会并到错误的代表上。追加为新的一条，且不再
+            # 用该标题建键（后续同题无 DOI 记录归到先出现的那一组）。
+            merged.append(evidence)
+            merged_dois.append(doi)
+            continue
+        # 至多一条有 DOI：同一篇论文的两条记录，保留被引最高的那条。
+        #
+        # 被引数相同时优先保留**带 DOI** 的那条：DOI 是下游入库、跨源合并、
+        # 追溯原文的唯一稳定标识，把有 DOI 的记录换成没 DOI 的会平白丢掉这个
+        # 信息。这条只在完全平局时生效，不改变「取被引最高」的主规则。
+        current = merged[index]
+        current_citations = current.citation_count or 0
+        candidate_citations = evidence.citation_count or 0
+        if candidate_citations > current_citations or (
+            candidate_citations == current_citations and doi and not existing_doi
+        ):
+            merged[index] = evidence
+            merged_dois[index] = doi or existing_doi
+    return merged, len(kept) - len(merged)
 
 
 def search_sciverse(
@@ -173,6 +297,13 @@ def search_sciverse(
             continue
         seen[key] = len(kept)
         kept.append(evidence)
+
+    # 第二段：第 1 段按 DOI/uid 建键，分不开「一条有 DOI、一条没有」和
+    # 「两条都没有 DOI」这两种同题重复，所以这里再按归一化标题并一次。
+    # 详见 _merge_by_identical_title 的说明与「两条都有 DOI 且不同 → 不合并」
+    # 这条硬前提（版本对必须保留）。
+    kept, title_merged = _merge_by_identical_title(kept)
+    duplicates += title_merged
 
     del results[:]
     results.extend(kept)

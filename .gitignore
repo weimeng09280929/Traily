@@ -153,3 +153,8 @@ smoke_test*.py
 test_mock_ideation.py
 verify_*.py
 diag_*.py
+
+# 例外：这是正式的质量门禁，不是一次性验证脚本（近 3000 行、30 条固定夹具、
+# 两条可独立复查的判据）。它是「检索是否退化」的唯一防线，丢了就没法判断
+# 搜索结果变差是上游改了还是自己改坏了，因此必须入库。
+!tools/verify_search_quality.py
