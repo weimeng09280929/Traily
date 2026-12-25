@@ -2544,3 +2544,76 @@ robocopy 在 Git Bash 里有两个坑：
 - 线上仍是 `cloud` 模式，`code_channel` 为 `email`，本机验证码对线上零影响。
 - `docs/traily-login/` 下 6 张验收截图被 `.gitignore` 的 `docs/**/*` 规则
   排除（只放行 md 与 `docs/images/`），留在本地。
+
+---
+
+## 2026-12-25 凭证助手修复（push 从 80 秒 → 2 秒）
+
+### 症状
+
+每次 `git push` 都报：
+
+```
+"C:/Users/czh05/.workbuddy/vendor/PortableGit/mingw64/bin/git-credential-manager.exe":
+No such file or directory
+```
+
+并且 push 会卡 60~90 秒，容易被误判成网络问题或代理问题。
+
+### 诊断
+
+`credential.helper` **配了三处**，优先级叠加：
+
+| 级别 | 值 | 状态 |
+| --- | --- | --- |
+| 仓库级 `.git/config` | `manager` | 正常 |
+| 全局级 `~/.gitconfig` | `!"C:/Users/czh05/.workbuddy/vendor/..."` | **路径不存在**（旧 WorkBuddy 安装路径残留） |
+| 系统级 `PortableGit/etc/gitconfig` | `manager` | 正常 |
+
+两次 `--unset-all` 清掉仓库级与全局级后，「找不到文件」的报错消失了，
+但 push 仍需 80 秒。
+
+### 真正的瓶颈不是路径，是 GCM 本身
+
+用 `GIT_TRACE=1` 计时，发现 `git credential-manager get` 单这一步吃掉 35 秒以上：
+
+```
+14:54:35.165  run_command: 'git credential-manager get'
+14:55:11.065  run_command: 'git credential-manager store'   ← 中间隔了 36 秒
+```
+
+继续隔离测试：
+
+- `git ls-remote --heads traily` → **1.4 秒**（网络与凭证都没问题）
+- `curl --noproxy '*' https://github.com` → 200 / 0.9 秒
+- `curl -x http://127.0.0.1:60244 https://github.com` → 200 / 1.0 秒
+- `git-credential-manager get`（清空代理变量）→ **仍 60 秒超时**
+
+⇒ 排除网络和代理，是 GCM 自身（.NET 启动 + 在 `git config list` 之后阻塞）。
+
+### 修复
+
+改用同目录下的原生 Windows 凭据后端 `wincred`：
+
+```bash
+git config --global credential.helper ""
+git config --global --add credential.helper wincred
+```
+
+`git-credential-wincred.exe` 与 GCM 读写**同一份 Windows 凭据库**，
+所以用户名密码原样可用（实测取到 `czh15980865535-dev`），无需重新登录。
+
+### 验证
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 报错 | `No such file or directory` | 无 |
+| `credential get` | 35~60 秒 | **0.4 秒** |
+| 完整 `git push` | 80 秒 / 常超时 | **1.8 秒** |
+| helper 实际调用 | `git-credential-manager get` | `git-credential-wincred get` |
+
+### 教训
+
+「报错消失」不等于「问题解决」。清掉错误路径后报错没了，但 push 依旧 80 秒——
+如果不继续用 `GIT_TRACE` 计时，会误以为已经修好。**慢和错是两个独立的问题**，
+要分别确认。
