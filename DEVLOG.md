@@ -2617,3 +2617,56 @@ git config --global --add credential.helper wincred
 「报错消失」不等于「问题解决」。清掉错误路径后报错没了，但 push 依旧 80 秒——
 如果不继续用 `GIT_TRACE` 计时，会误以为已经修好。**慢和错是两个独立的问题**，
 要分别确认。
+
+---
+
+## 2026-12-25 补记：全量测试的两个真实结论
+
+用 git worktree 在**上次上线点 `12711cb`**（即线上实际运行的版本）跑同一批
+测试，作为对照基准。这一步是必要的：不做对照，就分不清「我的改动弄坏了」
+和「本来就没好」。
+
+### 结论一：线上版本本身有 4 个测试失败（不是本轮引入）
+
+| 测试 | 上线点 `12711cb` | 当前 `HEAD`（修复前） |
+| --- | --- | --- |
+| `test_local_product_acceptance.py` | **4 failed / 5 passed** | **8 failed / 1 passed** |
+| `test_first_batch_reliability.py` | 1 failed | 1 failed |
+
+上线点就红的 4 条：`test_pdf_parse_failure_...`、
+`test_parsed_pdf_is_extracted_once_...`、`test_teaching_to_own_research_...`、
+`test_actual_service_restart_...`。它们与检索链路无关。
+
+### 结论二：另外 4 条是我引入的真回归，已修
+
+`8 - 4 = 4`，新增的 4 条全是同一个原因：**单文件上传失败返回 422，而既有约定是 400**。
+
+根因在 `web/api.py` 的多文件重构：
+
+```python
+if not jobs:
+    raise HTTPException(422, first)                                  # ← 应为 400
+if not results:
+    raise HTTPException(422 if len(failures) == 1 else 400, first)   # ← 三元反向
+```
+
+400 表示「这个文件不能用」，前端据此提示用户换文件；422 表示「请求本身不
+合规」，前端会当成程序问题。**状态码一反，用户看到的提示词和该做的事都变了**，
+既有前端分支也全部错判。
+
+已改为「单文件 400 / 整批 422」，并补 `test_single_failure_is_400_but_batch_failure_is_422`
+把两条分支都钉住。修复后 `test_local_product_acceptance.py` 回到
+**4 failed / 6 passed**——与上线点同数的 4 条既有失败，外加新增的那 1 条通过。
+
+### 结论三：`pytest tests/` 全量跑不出一份可信报告
+
+跑了四次，每次都在 **24% 附近挂死**，最长 10 分钟无输出：
+
+- 加 `--timeout=90 --timeout-method=thread` 也不行 —— 挂起发生在 pytest 无法
+  中断的位置（子进程或浏览器测试）；
+- 把疑似文件单独跑，全部通过（`test_local_backup_restore.py` 45 passed、
+  `test_local_account_isolation.py` 11 passed、`test_local_registration.py` 6 passed）。
+
+⇒ 这是**测试间状态污染**，不是某条用例慢。它的后果是：想知道「全量是否通过」
+就必须逐文件跑，而这要 30 分钟以上。日常回归请按目录/文件指定跑，
+不要依赖无参数 `pytest tests/`。
