@@ -123,8 +123,14 @@ def _translate(raw: str, status: int) -> CloudAuthError:
     if ("failed_precondition" in lowered or "账号不存在" in text
             or "not exist" in lowered or "user_not_found" in lowered):
         return CloudAuthError("该邮箱还没有注册，请先注册账号", "user_not_found", 404)
-    # 密码错、账号不存在都归到 invalid_grant / invalid_credentials，
-    # 统一回"邮箱或密码不正确"，避免被人拿来探测某个邮箱是否注册过。
+    # 密码错归到 invalid_grant / invalid_credentials，统一回"邮箱或密码不正确"。
+    #
+    # ⚠️ 别在这里写「账号不存在也模糊掉，防枚举」——上面那段已经先返回 404 了，
+    # 那句注释会和实际行为相反，误导下一个读代码的人。真实策略是：
+    # **有意**在登录/发码环节告诉用户邮箱是否存在（省他一趟白跑：知道自己
+    # 该去注册，而不是对着密码反复重试）。代价是允许被枚举，真正把枚举成本
+    # 抬起来的是 send_code 那边的「同邮箱 60 秒、同来源 1 分钟」限流，
+    # 而不是这里的措辞。要改成收口策略，得连上面那段一起改，不能只动这句。
     if ("invalid_grant" in lowered or "invalid_credentials" in lowered
             or "invalid login" in lowered or "password" in lowered and status in {400, 401}):
         return CloudAuthError("邮箱或密码不正确", "bad_credentials", 401)

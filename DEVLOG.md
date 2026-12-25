@@ -2749,3 +2749,120 @@ CREATE TABLE IF NOT EXISTS user_endpoints (...);
   因此「登录 → 管理入口出现 → 进项目」这一段只验到 `/api/auth/options`
   与各个 401，没有走通端到端。
 - **AI 功能**：`TOKENDANCE_API_KEY` 已配，但没发起真实模型调用（会消耗额度）。
+
+---
+
+## 2026-12-25 17:11 修复：线上「＋ 添加账号」点下去必然 404
+
+### 症状
+
+线上（cloud 模式）用户进 设置 → 账号 → 点「＋ 添加账号」，填入另一个账号的
+邮箱和密码，点「添加并切换」，面板上出现一行字：**`Not Found`**。
+
+不是「密码错了」，也不是「网络问题」——是那个端点根本没在 cloud 模式注册。
+
+### 根因
+
+`web/api.py` 的 `auth_accounts_add` 第一行：
+
+```python
+if _AUTH_MODE != "accounts":
+    raise HTTPException(404, "Not Found")
+```
+
+而线上 `run_deploy.py` 里 `SRA_AUTH_MODE` 默认就是 `cloud`。更关键的是
+**前端那个按钮不按模式隐藏**——`#settings-add-account` 和「切换 / 移除」同属
+一个动作组，`credits.js` 里它只被 `openAddForm` / `closeAddForm` 切显隐，
+没有任何 `registerMode` 判断。所以这不是「藏起来的死代码」，是每个用户都
+点得到的坏功能。
+
+四个兄弟端点的写法对比，只有它漏了：
+
+| 端点 | 守卫 |
+| --- | --- |
+| `/api/auth/accounts` | `not in {"accounts","cloud"}` ✅ |
+| `/api/auth/accounts/switch` | `not in {"accounts","cloud"}` ✅ |
+| `/api/auth/accounts/forget` | `not in {"accounts","cloud"}` ✅ |
+| `/api/auth/accounts/register` | `not in {"accounts","cloud"}` ✅ |
+| **`/api/auth/accounts/add`** | **`!= "accounts"`** ❌ |
+
+### 修法
+
+补 cloud 分支，三个要点：
+
+1. **密码交给 `cloud_auth.sign_in_with_password`**。cloud 环境里本地账号库
+   几乎为空，`password_hash` 是 `!cloud-no-password` 占位符，拿它验必然失败。
+2. **显式调 `allow_login_attempt`**。accounts 分支的限流藏在
+   `AccountStore.login` 内部；cloud 的 `sign_in_with_password` 没有这一层。
+   不补，从设置面板试密码就成了绕过「15 分钟 10 次」的侧门。
+3. **收尾用 `_finish_switch_to_account`**，不复制那段逻辑。它的 docstring
+   本来就写着「『添加已有账号』『设置内注册』两条路共用这一段收尾」——
+   补上 cloud 分支后，这句话才真正成立。
+
+### 一个不能照抄的细节：重复添加自己
+
+accounts 分支的做法是 `logout` 当前会话再重开。cloud 分支**不能照抄**：
+云端身份已经验过了，重开 token 没有收益，反而会让旧 token 进 `keep`、
+新 token 进 `sra_session`，同一账号在列表里出现两次。所以 cloud 分支直接
+返回 `current["csrf_token"]`，不动 cookie。
+
+### 顺手修的：一句和实际行为相反的注释
+
+`core/cloud_auth.py` 的 `_translate` 里，两个相邻分支自相矛盾：
+
+```python
+# 先返回 404，明确告诉用户「这个邮箱还没注册」
+if "failed_precondition" in lowered or "账号不存在" in text ...:
+    return CloudAuthError("该邮箱还没有注册，请先注册账号", "user_not_found", 404)
+
+# 紧接着的注释却说「账号不存在要模糊掉，防枚举」
+# 密码错、账号不存在都归到 invalid_grant，统一回"邮箱或密码不正确"，
+# 避免被人拿来探测某个邮箱是否注册过。
+```
+
+第二段注释描述的**不是代码的实际行为**——第一段已经先 return 了。
+真实策略是「有意告知邮箱是否存在」（省用户一趟白跑）。所以注释改成
+实话，并写明「要改成收口策略，得连上面那段一起改，不能只动这句」。
+
+**行为零变化**，纯注释。
+
+### 验证
+
+新增 `tests/test_cloud_add_account.py`（4 条），用 mock 云端跑：
+
+| 断言 | 结果 |
+| --- | --- |
+| cloud 模式 `/add` 返回 200（不再 404） | ✅ |
+| 密码确实交给了云端（`fake.calls == ["bob@example.com"]`） | ✅ |
+| 添加后 `current=bob`、`others=['alice']`（原账号没丢） | ✅ |
+| 密码错 → 401「邮箱或密码不正确」，不是 404 | ✅ |
+| 重复添加自己 → `others == []` | ✅ |
+| 连试 12 次错密码 → 出现 429 | ✅ `[401×7, 429×5]` |
+
+**反向验证**（重要）：把 `/add` 临时改回 `!= "accounts"` 再跑，
+**4 条全部变红**。确认这组测试真能钉住回归，不是写了个恒真的断言。
+
+```
+# 改回旧行为后
+4 failed, 1 warning in 7.07s
+# 恢复修复后
+4 passed, 1 warning in 7.32s
+```
+
+### 回归面
+
+| 测试文件 | 结果 |
+| --- | --- |
+| `test_local_account_isolation.py` + `test_local_registration.py` + 新增 | **21 passed** |
+| `test_local_product_acceptance.py` | 4 failed / 6 passed —— 与既有基线完全一致 |
+
+那 4 条已知的陈旧失败（2 条调已下线的教学案例、2 条用非法 PDF 期望 200）
+本次一个没碰，`git stash` 前后的数字不变，确认不是本次引入。
+
+### 遗留（未做，已记录）
+
+- 验证码登录 `/api/auth/cloud-login` 是**后端通、前端无入口**的端点。
+  已决定不补（忘密码走「忘记密码」链路），但它还挂在 `_PUBLIC_WRITES` 里，
+  后来的人容易误以为前端该有。建议加注释标注或删掉。
+- `auth_options` 的 `"email_verification_required": False` 是过时字段
+  （cloud 注册明明强制验证码）。前端没读它，无故障，但会误导。

@@ -5627,13 +5627,57 @@ def auth_accounts_add(body: _AddAccountBody, request: Request, response: Respons
     1. 先校验新账号的密码（走与正常登录完全相同的限流和校验）；
     2. 把当前 sra_session 压进备用列表；
     3. 新会话设为 sra_session。
+
+    两种认证模式都要能走这一段。原先这里写的是 ``!= "accounts"`` → 404，
+    于是线上（cloud）设置面板里「＋ 添加账号」一提交就弹 "Not Found"：
+    按钮本身不按模式隐藏（它和切换/移除同属一个动作组），所以这不是
+    「藏起来的死代码」，而是每个用户都点得到的坏功能。
+
+    cloud 模式下的差别只有「密码去哪验」：本地账号库在 cloud 环境里几乎
+    为空，password_hash 是 ``!cloud-no-password`` 占位符，拿它验必然失败。
+    所以密码必须交给 cloud_auth，本地只负责把云端回来的身份落成账号、
+    再开出本地会话——与从登录页进来走的是同一条路。
     """
-    if _AUTH_MODE != "accounts":
+    if _AUTH_MODE not in {"accounts", "cloud"}:
         raise HTTPException(404, "Not Found")
     current = _ACCOUNT_STORE.session(request.cookies.get("sra_session"))
     if current is None:
         raise HTTPException(401, "请先登录")
     remote = request.client.host if request.client else "unknown"
+
+    if _AUTH_MODE == "cloud":
+        _cloud_gate()
+        if not _same_origin(request):
+            raise HTTPException(403, "跨站请求已拒绝")
+        try:
+            email = normalize_email(body.email)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        # 与登录页共用同一份限流桶。accounts 分支的限流藏在
+        # _ACCOUNT_STORE.login 内部，而 sign_in_with_password 没有这一层：
+        # 这里不补，「从设置面板试密码」就成了绕过「15 分钟 10 次」的侧门。
+        if not _ACCOUNT_STORE.allow_login_attempt(remote, email):
+            raise HTTPException(429, "登录尝试过于频繁，请 15 分钟后再试",
+                                headers={"Retry-After": "900"})
+        try:
+            session = cloud_auth.sign_in_with_password(email, body.password)
+        except cloud_auth.CloudAuthError as exc:
+            raise HTTPException(exc.status, exc.message) from None
+        # _cloud_account 负责建本地镜像、发初始科研点、镜像到云数据库，
+        # 与登录页登录完全同一条路径——两个入口不能有行为差。
+        local_user = _cloud_account(session, email)
+        view = {"id": local_user["id"], "email": local_user["email"],
+                "email_verified": True,
+                "is_admin": _ACCOUNT_STORE.is_admin(local_user["id"])}
+        if local_user["id"] == current["id"]:
+            # 重复添加同一个账号：不往备用列表里塞自己，也不重开会话。
+            # 这里**不能**照抄下面 accounts 分支的「logout 再重开」——
+            # 云端身份已经验过了，重开一个 token 只会让同一账号在列表里
+            # 出现两次（旧 token 进 keep、新 token 进 sra_session）。
+            return {"user": view, "csrf_token": current["csrf_token"]}
+        _, csrf = _finish_switch_to_account(request, response, local_user["id"])
+        return {"user": view, "csrf_token": csrf}
+
     try:
         result = _ACCOUNT_STORE.login(body.email, body.password, remote)
     except LoginThrottled as exc:
