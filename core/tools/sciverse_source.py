@@ -305,6 +305,22 @@ def search_sciverse(
     kept, title_merged = _merge_by_identical_title(kept)
     duplicates += title_merged
 
+    # 落地页后缀（``/pdf``）在记录上就地剥掉，不要只在去重键里剥。
+    #
+    # 键归一能保证「同一篇只留一条」，但保留下来的那条 ``doi`` 仍是原文，
+    # 于是输出里仍带 ``/pdf``，用户点 ``doi.org/<它>`` 会 404。这里是唯一
+    # 能一次覆盖所有出口的位置：``to_meta_dict`` 与后续跨源合并都从
+    # ``evidence.doi`` 取值。
+    #
+    # 用 ``_strip_doi_render_suffix`` 而不是另写一份正则：它带「剥完仍匹配
+    # DOI 形状」的守卫，``10.1000/pdf`` 这种合法 DOI 不会被剥残。
+    for evidence in kept:
+        raw = (evidence.doi or "").strip()
+        if raw:
+            cleaned = _strip_doi_render_suffix(raw)
+            if cleaned != raw:
+                evidence.doi = cleaned
+
     del results[:]
     results.extend(kept)
     if kept:

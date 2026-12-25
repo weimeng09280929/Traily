@@ -159,16 +159,25 @@ class SciverseEvidence:
     has_fulltext: bool = False
 
     def to_meta_dict(self) -> dict:
-        """转成通用的 paper meta dict（兼容 PaperFetchAgent 的入参形状）。"""
+        """转成通用的 paper meta dict（兼容 PaperFetchAgent 的入参形状）。
+
+        ``doi`` 与 ``url`` 都剥掉落地页后缀：服务端有时返回
+        ``10.1051/itmconf/20258001035/pdf``，直接拼 ``doi.org`` 会得到
+        ``https://doi.org/10.1051/itmconf/20258001035/pdf`` —— **点开是 404**。
+        去重键那边已经剥过了，但如果只修键不修输出，用户手里拿到的仍是坏链接。
+        """
+        from core.research_tasks.normalize import normalize_doi
+
+        doi = normalize_doi(self.doi)
         return {
             "title": self.title.strip(),
             "authors": list(self.authors),
             "year": self.year,
             "abstract": self.abstract or self.snippet,
-            "doi": self.doi,
+            "doi": doi,
             "venue": self.venue,
             "citation_count": self.citation_count,
-            "url": f"https://doi.org/{self.doi}" if self.doi else "",
+            "url": f"https://doi.org/{doi}" if doi else "",
             "arxiv_id": None,
             "source_subquery": "",
             "source": "sciverse",

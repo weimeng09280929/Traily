@@ -16,12 +16,37 @@ _NOISE = re.compile(r"[^\w]+", re.UNICODE)
 # 它和 ``arXiv:1911.07963`` 是同一篇论文的两个写法，不是出版 DOI。
 _ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.I)
 
+# DOI 的**渲染/落地页后缀**：``10.1051/itmconf/20258001035/pdf``。
+# 服务端有时把落地页路径拼在 DOI 后面当 DOI 返回。
+#
+# 这里剥它有两个作用，缺一个都会留下问题：
+#
+# 1. **去重键**——不剥的话 ``.../pdf`` 与本体是两个不同的键，同一篇留两条。
+# 2. **输出值**——不剥的话用户拿到的 DOI 带 ``/pdf``，点 ``doi.org/<这个>``
+#    会落到错误页面。只修去重键、不修输出值，结果里仍是脏 DOI。
+#
+# 与 ``core/tools/sciverse_source.py`` 的同名常量保持一致；那边决定「来源内部
+# 怎么合并」，这里决定「跨源合并与最终入库的 DOI 长什么样」。
+_RENDER_SUFFIX = re.compile(r"/(?:pdf|full|abstract|html|epdf|fulltext)$", re.I)
+# DOI 前缀固定是 ``10.<注册号>/``，剥完仍匹配才算剥对了。这道守卫防的是把
+# ``10.1000/pdf`` 这种「pdf 本身就是后缀名」的合法 DOI 剥成 ``10.1000``。
+_DOI_SHAPE = re.compile(r"^10\.\d{4,9}/\S+$")
+
+
+def strip_doi_render_suffix(doi: str) -> str:
+    """剥掉 DOI 尾部的落地页后缀；剥完不像 DOI 就原样返回。"""
+    stripped = _RENDER_SUFFIX.sub("", doi)
+    if stripped and stripped != doi and _DOI_SHAPE.match(stripped):
+        return stripped
+    return doi
+
 
 def normalize_doi(value: str | None) -> str:
     if not value:
         return ""
     cleaned = _DOI_PREFIX.sub("", str(value).strip())
-    return cleaned.lower().rstrip(".")
+    cleaned = strip_doi_render_suffix(cleaned.lower().rstrip("."))
+    return cleaned
 
 
 def arxiv_id_from_doi(value: str | None) -> str:
@@ -124,6 +149,13 @@ def dedupe_candidates(raw: list[dict]) -> list[dict]:
                 existing["queries"].append(candidate["query"])
         else:
             record = dict(candidate)
+            # 用**归一后的** DOI 覆写输出值，而不是保留原文。
+            #
+            # 建键用的是归一值，但输出若仍是 ``10.1051/.../pdf``，用户拿到的
+            # DOI 就是脏的，点 ``doi.org/<它>`` 会 404。去重键修好、输出值没修
+            # 是一种很隐蔽的半修：结果条数对了，链接仍然是坏的。
+            if doi:
+                record["doi"] = doi
             record["sources"] = [candidate.get("source")] if candidate.get("source") else []
             record["queries"] = [candidate["query"]] if candidate.get("query") else []
             merged[key] = record

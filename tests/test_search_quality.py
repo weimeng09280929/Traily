@@ -535,3 +535,84 @@ def _run_source(monkeypatch, source, rows):
         lambda **kwargs: SearchResults(list(rows), raw_count=len(rows)),
     )
     return source.search_sciverse("test query", max_results=10)
+
+
+# ===========================================================================
+# 10. 输出的 DOI 与链接必须干净（去重键修了不等于输出修了）
+# ===========================================================================
+
+def test_meta_dict_outputs_clean_doi_and_url():
+    """``to_meta_dict`` 必须剥掉落地页后缀，否则用户拿到 404 链接。
+
+    这是一类特别容易漏的修法：去重键那边剥了 ``/pdf``，结果里不再重复，
+    但 ``doi`` / ``url`` 字段仍取原文。用户点
+    ``https://doi.org/10.1051/itmconf/20258001035/pdf`` **会 404** ——
+    重复修好了，链接坏了。
+
+    所以「修去重」和「修输出」是两件事，必须各有一条断言。
+    """
+    from core.tools.sciverse_search import SciverseEvidence
+
+    evidence = SciverseEvidence(
+        doc_id="", unique_id="u1", title="Classification and solution of LLM hallucination",
+        doi="10.1051/itmconf/20258001035/pdf", citation_count=0,
+    )
+    meta = evidence.to_meta_dict()
+    assert meta["doi"] == "10.1051/itmconf/20258001035"
+    assert meta["url"] == "https://doi.org/10.1051/itmconf/20258001035"
+
+
+def test_meta_dict_keeps_legit_pdf_suffix_doi():
+    """``10.1000/pdf`` 是合法 DOI（pdf 是后缀名），不能被剥成 ``10.1000``。"""
+    from core.tools.sciverse_search import SciverseEvidence
+
+    evidence = SciverseEvidence(
+        doc_id="", unique_id="u2", title="Some Paper",
+        doi="10.1000/pdf", citation_count=0,
+    )
+    assert evidence.to_meta_dict()["doi"] == "10.1000/pdf"
+
+
+def test_normalize_doi_strips_render_suffix_for_cross_source_merge():
+    """跨源归一也要剥：两个来源对同一篇给出 ``/pdf`` 与无后缀时须并成一条。"""
+    from core.research_tasks.normalize import normalize_doi
+    from core.research_tasks.normalize import dedupe_candidates
+
+    assert normalize_doi("10.1051/itmconf/20258001035/pdf") == "10.1051/itmconf/20258001035"
+    assert normalize_doi("10.1000/pdf") == "10.1000/pdf"
+
+    merged = dedupe_candidates([
+        {"title": "Classification and solution of large language model hallucination",
+         "doi": "10.1051/itmconf/20258001035/pdf", "source": "sciverse", "query": "q"},
+        {"title": "Classification and solution of large language model hallucination",
+         "doi": "10.1051/itmconf/20258001035", "source": "openalex", "query": "q"},
+    ])
+    assert len(merged) == 1
+    assert merged[0]["doi"] == "10.1051/itmconf/20258001035"
+
+
+def test_search_sciverse_cleans_doi_on_record_not_only_on_key(monkeypatch):
+    """去重后保留下来的记录，``doi`` 字段本身也必须已剥后缀。
+
+    只把后缀剥在**去重键**里是半修：条数对了，但输出的 ``doi`` 仍是
+    ``.../pdf``，任何直接读 ``evidence.doi`` 的下游（拼链接、入库、跨源
+    比对）都会拿到脏值。这里锁的是记录本身。
+    """
+    from core.tools import sciverse_source as source
+
+    rows = [
+        _evidence("Classification and solution of large language model hallucination",
+                  "10.1051/itmconf/20258001035/pdf", 0, unique_id="paper:P1"),
+    ]
+    result = _run_source(monkeypatch, source, rows)
+    assert len(result) == 1
+    assert result[0].doi == "10.1051/itmconf/20258001035"
+
+
+def test_search_sciverse_keeps_legit_pdf_doi_on_record(monkeypatch):
+    """净化记录 DOI 时不能伤到合法 DOI（``10.1000/pdf``）。"""
+    from core.tools import sciverse_source as source
+
+    rows = [_evidence("Some Paper With A Puzzling DOI", "10.1000/pdf", 0, unique_id="paper:Q")]
+    result = _run_source(monkeypatch, source, rows)
+    assert result[0].doi == "10.1000/pdf"
