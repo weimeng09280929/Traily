@@ -3,11 +3,14 @@
 注意 ``project_domain`` 与 ``core/research_scope.PUBLIC_DOMAINS`` 是两件事：
 
 - 目录只负责把「我是学环境科学的」翻成可选的起步方向，**不代表该领域开放新建**；
-- 若某专业的 ``project_domain`` 已退为历史领域（当前 ``environmental-science``
-  指向 ``engineering``），前端 ``statedMajorDomain`` 会因为下拉框里没有这个
-  值而不自动填充，改为让用户从开放领域里选——不会静默创建无法运行的项目。
+- 当前两个专业的映射都落在开放领域（环境科学 → ``engineering``、信息安全 →
+  ``security``），所以「说出专业」就能直接带出一个可用的起步领域。
+- 若将来某专业的 ``project_domain`` 指向了不开放新建的领域，前端
+  ``statedMajorDomain`` 会因为下拉框里没有这个值而不自动填充，改为让用户从
+  开放领域里选——不会静默创建无法运行的项目。
 
-因此这里**不回改目录数据**：历史专业照样能识别、能看方向，只是落不到新项目上。
+因此这里**不回改目录数据**：专业始终能识别、能看方向；能否落到新项目上，
+由 ``research_scope`` 的准入表决定，两边各管一件事。
 """
 
 from functools import lru_cache
