@@ -3060,7 +3060,11 @@
             if(task.error)row.appendChild(el('p',{class:'small text-warning'},task.error));
             const calls=el('details',{},[el('summary',{},`来源调用记录（${task.source_calls.length} 条）`)]);
             const labels={ok:'成功返回',success:'成功返回',zero:'成功无结果',error:'调用失败'};
-            for(const call of task.source_calls)calls.appendChild(el('p',{class:'small'},`${call.source} · ${call.query || '未记录查询'} · ${labels[call.status] || call.status}${call.degraded?'（部分解析失败，已保留有效资料）':''} · 有效返回 ${call.count ?? '未知'}${call.error?' · '+call.error:''}`));
+            // ``degraded`` 由后端给出一句完整说明，前端**不再猜它的含义**。
+            // 原先这里硬编码「部分解析失败，已保留有效资料」，但同一个字段
+            // 现在还承载「已合并 N 条同一论文的重复记录」——照旧文案显示会
+            // 把「去重合并」说成「解析失败」，用户看到的原因就是错的。
+            for(const call of task.source_calls)calls.appendChild(el('p',{class:'small'},`${call.source} · ${call.query || '未记录查询'} · ${labels[call.status] || call.status}${call.degraded?'（'+call.degraded+'）':''} · 有效返回 ${call.count ?? '未知'}${call.error?' · '+call.error:''}`));
             row.appendChild(calls);
             if(coverage?.excluded?.length) {
                 const excluded=el('details',{},[el('summary',{},'筛选排除及原因')]);
