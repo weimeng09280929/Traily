@@ -2603,6 +2603,31 @@ git config --global --add credential.helper wincred
 `git-credential-wincred.exe` 与 GCM 读写**同一份 Windows 凭据库**，
 所以用户名密码原样可用（实测取到 `czh15980865535-dev`），无需重新登录。
 
+#### 注意：现在 `--get-all` 会显示三条，但只有最后一条生效
+
+```console
+$ git config --get-all credential.helper
+manager
+                 ← 空串，来自 git config --global credential.helper ""
+wincred
+```
+
+看起来像「GCM 还在、配重了」，**实际只调用 wincred**。空串在 git 里不是
+「加一个空 helper」，而是**清空当前的 helper 列表**——它把系统级的 `manager`
+一并抹掉了，所以后面那个 `wincred` 是从零开始的第一条。
+
+用 `GIT_TRACE=1` 可以确认：
+
+```console
+$ GIT_TRACE=1 git push traily main | grep credential
+run_command: 'git-credential-wincred get'   ← 只有 wincred，没有 manager
+```
+
+留这段说明，是因为**以后有人看到 `manager` 还在列表里，很可能以为没改成功
+又去 `--unset` 一遍，反而把配置弄乱**。判断是否生效请看 trace 里的实际调用，
+不要看 `--get-all` 的行数。也可以用 `git config --show-origin --get-all
+credential.helper` 逐条看来源层级。
+
 ### 验证
 
 | 指标 | 修复前 | 修复后 |
