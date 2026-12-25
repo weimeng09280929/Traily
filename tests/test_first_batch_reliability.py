@@ -279,9 +279,19 @@ def test_final_truncation_is_actionable_not_a_partial_success(chat):
     chat.control["generate"] = truncated
     r = send(chat, cid)
     assert r.status_code == 502 and r.json()["status"] == "failed"
-    assert "没有保存不完整草案" in r.json()["error"]
-    assert "LLMTruncatedError" not in r.json()["error"]
-    assert "technical private diagnostic" not in r.json()["error"]
+    # 断言「可操作」这件事本身，不要锁死某一句文案。
+    #
+    # 原文断言 ``"没有保存不完整草案"``，但生产在 5e3c6bd（2026-11-24）就把这句改成了
+    # 「模型回复达到本次输出上限，未保存不完整内容。原消息和已有材料仍保留。
+    #   请缩小问题范围后明确发送，系统不会自动补发。」
+    # 于是这条测试红了大半年——而它想守的性质（用户看得懂怎么改、且不泄露内部
+    # 诊断）其实一直是好的。锁字面措辞会把「改文案」误判成回归，还会掩盖真正的
+    # 回归项。
+    err = r.json()["error"]
+    assert "未保存" in err and "原消息" in err, f"截断提示没讲清「内容没存、原消息还在」：{err!r}"
+    assert len(err) >= 20, f"截断提示过短，不像可操作说明：{err!r}"
+    assert "LLMTruncatedError" not in err
+    assert "technical private diagnostic" not in err
     assert len(messages(chat, cid)) == 1
     assert any(
         e["name"] == "final_failure:LLMTruncatedError"
