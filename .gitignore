@@ -126,6 +126,10 @@ docs/**/*
 !docs/**/*.md
 !docs/images/**
 
+# 验收截图整目录不入库（含 README 索引）：9.6M 图片对仓库只增负担，
+# 且 `!docs/**/*.md` 会单独放行其中的 README.md，导致「索引在、图片不在」的错位。
+docs/screenshots/
+
 # WorkBuddy 工具产物：应用卡与画布工程，内容是本机绝对路径，
 # 换一台机器就是错的，属于"这台机器上的东西"，不入库。
 .wbapp_*.genie
