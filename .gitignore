@@ -12,6 +12,11 @@ dist/
 venv/
 env/
 
+# 浏览器测试依赖（71 个 tests/*_browser.cjs 用 node 版 playwright）
+# 用 `npm install --no-save playwright` 本地装即可，不必入库。
+node_modules/
+package-lock.json
+
 # 测试与覆盖率
 .pytest_cache/
 .coverage
