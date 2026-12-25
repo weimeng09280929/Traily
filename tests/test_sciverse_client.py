@@ -27,14 +27,26 @@ def token(monkeypatch):
 
 @pytest.fixture
 def capture(monkeypatch):
-    """截获请求，返回 (payload, params) 供断言，不给真实响应。"""
+    """截获请求，返回 (payload, params) 供断言，不给真实响应。
+
+    patch 的是 ``_request_strict`` 而不是 ``_request``：参数构造发生在严格版里
+    （``_request`` 只是它的降级包装）。只 patch ``_request`` 会让
+    ``meta_search`` 这类走严格版的调用真的出网。
+    """
+    import requests
+
     calls = []
 
-    def fake_request(method, path, **kwargs):
+    def fake_strict(method, path, **kwargs):
         calls.append({"method": method, "path": path, **kwargs})
-        return {"hits": [], "results": [], "items": []}
+        resp = requests.Response()
+        resp.status_code = 200
+        resp._content = b"{}"
+        # 统一出口会给响应挂调用痕迹；这里同样补上，保持形状一致。
+        resp.sra_call_info = [{"host": "api.sciverse.space", "http_status": 200}]
+        return {"hits": [], "results": [], "items": []}, resp
 
-    monkeypatch.setattr(sv, "_request", fake_request)
+    monkeypatch.setattr(sv, "_request_strict", fake_strict)
     # 限流 sleep 在测试里没有意义，且会让十几条用例累积成几秒。
     monkeypatch.setattr(sv, "_RATE_LIMIT_SLEEP", 0)
     return calls

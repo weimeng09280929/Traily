@@ -12,6 +12,9 @@ import unicodedata
 _DOI_PREFIX = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.I)
 _ARXIV_VERSION = re.compile(r"v\d+$", re.I)
 _NOISE = re.compile(r"[^\w]+", re.UNICODE)
+# arXiv 给每篇预印本分配的 DataCite DOI：``10.48550/arxiv.1911.07963``。
+# 它和 ``arXiv:1911.07963`` 是同一篇论文的两个写法，不是出版 DOI。
+_ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.I)
 
 
 def normalize_doi(value: str | None) -> str:
@@ -21,12 +24,32 @@ def normalize_doi(value: str | None) -> str:
     return cleaned.lower().rstrip(".")
 
 
+def arxiv_id_from_doi(value: str | None) -> str:
+    """从 arXiv 的 DataCite DOI 取出 arXiv 标识；非 arXiv DOI 返回 ``""``。
+
+    为什么必须做这一步归一：不同来源给**同一篇论文**的标识并不统一——
+    Sciverse、OpenAlex 这类元数据源走 ``doi`` 字段给出
+    ``10.48550/arxiv.1911.07963``，而 arXiv 源走 ``arxiv_id`` 字段给出
+    ``1911.07963``。两条记录一个只有 DOI、一个只有 arXiv ID，去重时算出
+    两个不同的 key，同一篇论文就会入库两次。
+
+    这不是理论问题：实测「backdoor attack federated learning」三源合并时，
+    24 条候选里就藏着这样一对（``Can You Really Backdoor Federated
+    Learning?``），表面看「合并前后都是 24 条」很正常，实际已经重复。
+    """
+    match = _ARXIV_DOI.match(normalize_doi(value))
+    return _ARXIV_VERSION.sub("", match.group(1)).lower() if match else ""
+
+
 def normalize_arxiv_id(value: str | None) -> str:
     if not value:
         return ""
     cleaned = str(value).strip()
     cleaned = re.sub(r"^https?://arxiv\.org/(abs|pdf)/", "", cleaned, flags=re.I)
     cleaned = re.sub(r"^arxiv:", "", cleaned, flags=re.I)
+    # 也接受直接传 arXiv 的 DataCite DOI：调用方不该被迫记住两种形态。
+    if from_doi := arxiv_id_from_doi(cleaned):
+        return from_doi
     return _ARXIV_VERSION.sub("", cleaned).lower()
 
 
@@ -38,12 +61,26 @@ def normalize_title(value: str | None) -> str:
 
 
 def _identity(candidate: dict) -> tuple[str, str, str]:
-    """返回 (doi, arxiv_id, normalized_title) 三级标识。"""
-    return (
-        normalize_doi(candidate.get("doi")),
-        normalize_arxiv_id(candidate.get("arxiv_id")),
-        normalize_title(candidate.get("title")),
-    )
+    """返回 (doi, arxiv_id, normalized_title) 三级标识。
+
+    关键处理：**arXiv 的 DataCite DOI 不当出版 DOI 用**。
+
+    ``10.48550/arxiv.1911.07963`` 只是 arXiv 给预印本的一个 DOI 写法，语义上
+    等同于 ``arXiv:1911.07963``。若把它留在 ``doi`` 位，同一篇论文会出现：
+
+    - Sciverse 记录 → ``doi=10.48550/arxiv.1911.07963``，无 ``arxiv_id``；
+    - arxiv 记录   → 无 ``doi``，``arxiv_id=1911.07963``。
+
+    两条算出不同 key，去重失效、论文重复入库。所以这里把它归一到 ``arxiv``
+    位（``doi`` 位让位给真正的出版 DOI，如果没有出版 DOI 就留空）。
+    """
+    doi = normalize_doi(candidate.get("doi"))
+    arxiv = normalize_arxiv_id(candidate.get("arxiv_id"))
+    # DOI 是 arXiv DataCite 形态时并入 arxiv 标识，doi 位不再重复占位。
+    if doi and (embedded := arxiv_id_from_doi(doi)):
+        arxiv = arxiv or embedded
+        doi = ""
+    return (doi, arxiv, normalize_title(candidate.get("title")))
 
 
 def dedupe_candidates(raw: list[dict]) -> list[dict]:

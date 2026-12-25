@@ -271,6 +271,63 @@ def test_dedupe_identifiers_and_title(rt):
     assert "Different Study" in by_title
 
 
+def test_arxiv_datacite_doi_merges_with_arxiv_id():
+    """arXiv 的 DataCite DOI 必须与 arxiv_id 认作同一篇论文。
+
+    这是实测撞到的真实重复，不是构造出来的边界情况：不同来源给同一篇
+    预印本的标识形态不同——元数据源（Sciverse / OpenAlex）走 ``doi`` 给出
+    ``10.48550/arxiv.1911.07963``，arXiv 源走 ``arxiv_id`` 给出
+    ``1911.07963``。两条一个只有 DOI、一个只有 arXiv ID，各自算出不同 key，
+    同一篇论文就入库两次。
+
+    「合并前后条数不变」本身看不出问题（只是少合并了一条），所以必须用
+    标识层面的断言锁住，否则改回旧逻辑测试也不会红。
+    """
+    from core.research_tasks.normalize import (
+        arxiv_id_from_doi,
+        normalize_arxiv_id,
+    )
+
+    # 归一化：两种写法都落到同一个 arXiv 标识。
+    assert arxiv_id_from_doi("10.48550/arxiv.1911.07963") == "1911.07963"
+    assert arxiv_id_from_doi("https://doi.org/10.48550/arXiv.1911.07963v2") == "1911.07963"
+    assert normalize_arxiv_id("10.48550/arxiv.1911.07963") == "1911.07963"
+    # 出版 DOI 不能被误认成 arXiv：否则会把两篇不同论文合并掉。
+    assert arxiv_id_from_doi("10.1145/3576915.3623189") == ""
+    assert arxiv_id_from_doi(None) == ""
+
+    raw = [
+        {
+            "title": "Can You Really Backdoor Federated Learning?",
+            "doi": "10.48550/arxiv.1911.07963",
+            "arxiv_id": None,
+            "source": "sciverse",
+            "abstract": "from metadata source",
+            "has_abstract": True,
+        },
+        {
+            "title": "Can You Really Backdoor Federated Learning?",
+            "doi": None,
+            "arxiv_id": "1911.07963",
+            "source": "arxiv",
+            "abstract": "",
+            "has_abstract": False,
+        },
+    ]
+    merged = dedupe_candidates(raw)
+    assert len(merged) == 1, "同一篇预印本被两种标识写法拆成了两条"
+    record = merged[0]
+    assert sorted(record["sources"]) == ["arxiv", "sciverse"]
+    assert record["abstract"] == "from metadata source"
+
+    # 真正的出版 DOI 仍然按 DOI 合并，不受上面这套归一影响。
+    same_doi = [
+        {"title": "T1", "doi": "10.1145/abc", "source": "crossref"},
+        {"title": "T1 differently worded", "doi": "10.1145/ABC", "source": "openalex"},
+    ]
+    assert len(dedupe_candidates(same_doi)) == 1
+
+
 def test_existing_library_not_overwritten(rt):
     existing = Paper(
         paper_id="p1-lib",

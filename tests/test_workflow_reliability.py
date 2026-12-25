@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 import pytest
+import requests
 from fastapi import HTTPException
 
 from core.artifacts import ArtifactContentStore, ArtifactManager, ProvenanceValidator
@@ -379,17 +380,32 @@ def test_sciverse_enforces_limit_and_handles_invalid_json(monkeypatch, function_
     monkeypatch.setattr(source, "_get_token", lambda:"software-test-token")
     monkeypatch.setattr(source.time, "sleep", lambda seconds:None)
     calls = []
-    class Response:
-        def raise_for_status(self): pass
-        def json(self):
-            if response_kind == "invalid_json":
-                raise ValueError("invalid JSON fixture")
-            return {"hits":[{"doc_id":str(i),"title":"软件测试夹具"} for i in range(10)]}
+
+    # 必须是真实的 requests.Response：统一出口要读 status_code、写 sra_call_info、
+    # 调 raise_for_status。自造一个只有 json() 的假对象会在 http_post 里炸。
+    # meta-search 读 `results`，agentic-search 读 `hits`，两个都给 10 条，
+    # 才能验证各自的条数截断（服务端不守 top_k/page_size 时的本地兜底）。
+    items = [{"doc_id": str(i), "title": "软件测试夹具"} for i in range(10)]
+    body = (
+        b"not json at all"
+        if response_kind == "invalid_json"
+        else json.dumps({"hits": items, "results": items}).encode()
+    )
+
+    def make_response():
+        resp = requests.Response()
+        resp.status_code = 200
+        resp._content = body
+        return resp
+
     def post(*args, **kwargs):
         calls.append(kwargs)
-        return Response()
-    monkeypatch.setattr(source.requests,"post",post)
-    result = getattr(source,function_name)("software test",max_results=0 if response_kind == "zero_limit" else 2)
+        return make_response()
+
+    monkeypatch.setattr(source.requests, "post", post)
+    result = getattr(source, function_name)(
+        "software test", max_results=0 if response_kind == "zero_limit" else 2
+    )
     assert len(result) == (2 if response_kind == "oversized" else 0)
     assert len(calls) == (0 if response_kind == "zero_limit" else 1)
 

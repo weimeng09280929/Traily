@@ -21,6 +21,8 @@ from core.tools.arxiv_search import search_arxiv
 from core.tools.semantic_scholar import search_semantic_scholar
 from core.tools.openalex_search import search_openalex
 from core.tools.crossref_search import search_crossref
+from core.tools.sciverse_search import is_available as sciverse_is_available
+from core.tools.sciverse_source import search_sciverse
 from core.tools.search_result import SearchResults, error_details
 
 # 已配置来源注册表。测试通过 monkeypatch 此 dict 注入可控响应。
@@ -29,7 +31,44 @@ SOURCE_FUNCS = {
     "semantic_scholar": search_semantic_scholar,
     "openalex": search_openalex,
     "crossref": search_crossref,
+    # Sciverse 是可选源：无 token 时返回 status="zero"（未启用，不是故障），
+    # 不会影响其他来源。是否占用配额位由 ``resolve_sources`` 判断。
+    "sciverse": search_sciverse,
 }
+
+# 需要外部凭据的来源：没有凭据时不算「可用」，不能占掉配额位。
+_REQUIRES_CREDENTIALS = {"sciverse": sciverse_is_available}
+
+
+def source_usable(name: str) -> bool:
+    """该来源当前是否真的能发起检索。
+
+    两个条件：已注册（``SOURCE_FUNCS``）且不缺凭据。缺凭据的来源即使排在
+    默认顺序里也**不该被选中**——那只是白占一个配额位。
+    """
+    if SOURCE_FUNCS.get(name) is None:
+        return False
+    checker = _REQUIRES_CREDENTIALS.get(name)
+    return True if checker is None else bool(checker())
+
+
+def resolve_sources(candidates, limit: int) -> tuple[str, ...]:
+    """按顺序挑出真正可用的来源，凑够 ``limit`` 个。
+
+    为什么不能直接 ``candidates[:limit]``：``sources_per_query`` 是**硬上限**，
+    直接切片等于「排在前面的源无论可用与否都占一个位」。Sciverse 需要 token，
+    没配时切片会让它白占一位、把 arxiv 整个挤掉——用户看到的只是「检索结果
+    变少了」，而真实原因是「一个可选源没启用」，这种静默降级极难排查。
+
+    所以配额按**可用性**分配：不可用的跳过，顺延给下一个。
+    """
+    picked: list[str] = []
+    for name in candidates:
+        if len(picked) >= limit:
+            break
+        if source_usable(name):
+            picked.append(name)
+    return tuple(picked)
 
 
 @dataclass

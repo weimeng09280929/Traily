@@ -50,6 +50,29 @@ def source_payload(name, empty=False, malformed=False):
     )
 
 
+def sciverse_payload(empty=False, malformed=False):
+    """Sciverse ``meta-search`` 的响应形状（字段名与其他来源都不同）。
+
+    ``title`` 是必须的：适配器会把没标题的条目当无效条目跳过，所以夹具里
+    一定要给——否则 ``ok`` 场景会被误判成 ``zero``。
+    """
+    entry = {
+        "unique_id": "paper:10.1/offline",
+        "title": "Public fixture",
+        "author": [{"name": "Fixture Author"}],
+        "doi": "10.1/offline",
+        "publication_published_year": 2024,
+        "abstract": "Abstract only",
+        "citation_count": 7,
+        "language": "en",
+    }
+    items = [] if empty else [entry]
+    if malformed:
+        # 非 dict 条目会被解析器跳过，用来验证 parse_error 降级路径。
+        items += [None]
+    return response(payload={"results": items})
+
+
 @pytest.mark.parametrize("source", list(SOURCE_FUNCS))
 @pytest.mark.parametrize(
     "scenario",
@@ -73,8 +96,12 @@ def test_actual_source_adapters_ignore_all_logging_configuration(
     # SOURCE_FUNCS entries are the actual legacy-compatible source tools.
     monkeypatch.setattr(adapters, "SOURCE_FUNCS", dict(SOURCE_FUNCS))
     monkeypatch.setattr("time.sleep", lambda _: None)
+    # Sciverse 无 token 时会短路成 not_configured 且不发请求，那样就测不到
+    # 本用例真正关心的「失败分类经统一出口走通」。这里给一个假 token，
+    # 让请求真的发出去——出站仍被下面的 mock 拦住，不会触网。
+    monkeypatch.setenv("SCIVERSE_API_TOKEN", "public-fixture-token")
 
-    def get(*args, **kwargs):
+    def reply(*args, **kwargs):
         assert kwargs["allow_redirects"] is False
         if scenario == "timeout":
             raise requests.Timeout("secret-url-not-recorded")
@@ -86,9 +113,15 @@ def test_actual_source_adapters_ignore_all_logging_configuration(
             return response(401, {})
         if scenario == "parse_error":
             return response(text="not json or XML")
+        if source == "sciverse":
+            # Sciverse 走 POST 且响应结构独立，不能共用通用 JSON 夹具。
+            return sciverse_payload(scenario == "zero", scenario == "partial")
         return source_payload(source, scenario == "zero", scenario == "partial")
 
-    monkeypatch.setattr(outlet.requests, "get", get)
+    # 两个动词都要 patch：Sciverse 用 POST，其余来源用 GET。只 mock GET
+    # 会让 Sciverse 在测试里真的发请求（或被代理拦成 network 误判）。
+    monkeypatch.setattr(outlet.requests, "get", reply)
+    monkeypatch.setattr(outlet.requests, "post", reply)
     original = logging.root.manager.disable
     outcomes = []
     try:
@@ -104,6 +137,8 @@ def test_actual_source_adapters_ignore_all_logging_configuration(
                     result.retryable,
                 )
             )
+            # 每个来源的每次调用都必须留下**恰好一条**调用痕迹：
+            # 零条说明绕过了统一出口，多条说明发生了隐式重试。
             assert len(result.attempts) == 1
             assert "secret-url" not in result.error
             if scenario == "rate_limited":
@@ -540,3 +575,38 @@ def test_plan_input_projection_keeps_conditions_and_linked_evidence_only():
     assert set(target) == {"title", "plan"}
     assert {"sections", "conditions", "method_details", "unconfirmed"} == target["plan"].keys()
     assert len(json.dumps(actual)) < len(json.dumps(context))
+
+
+def test_source_quota_goes_to_usable_sources_only(monkeypatch):
+    """配额必须按可用性分配，不能被「排在前面但没启用」的来源白占。
+
+    这条用例锁的是一个具体的静默退化：``sources_per_query=2`` 是硬上限，
+    若直接 ``candidates[:2]``，需要 token 的 Sciverse 在没配 token 时仍会
+    占掉一个位，把 arxiv 整个挤掉。用户看到的只是「检索结果变少了」，
+    真实原因却是「一个可选来源没启用」——这种降级几乎无法从界面上看出来。
+
+    所以这里断言的是**配额流给谁**，不是「Sciverse 好不好用」。
+    """
+    from core.research_tasks.limits import DEFAULT_SOURCES
+    from core.research_tasks.sources import resolve_sources, source_usable
+
+    # 默认顺序首位是 openalex，Sciverse 第二——这一点也跟着断言，
+    # 否则下面「顺延」的对比就失去意义了。
+    assert DEFAULT_SOURCES[:2] == ("openalex", "sciverse")
+
+    # ① 没有 token：Sciverse 不可用，第二位顺延给 arxiv。
+    monkeypatch.delenv("SCIVERSE_API_TOKEN", raising=False)
+    monkeypatch.delenv("SCIVERSE_TOKEN", raising=False)
+    assert source_usable("sciverse") is False
+    assert resolve_sources(DEFAULT_SOURCES, 2) == ("openalex", "arxiv")
+
+    # ② 有 token：Sciverse 进入配额。
+    monkeypatch.setenv("SCIVERSE_API_TOKEN", "fixture-token")
+    assert source_usable("sciverse") is True
+    assert resolve_sources(DEFAULT_SOURCES, 2) == ("openalex", "sciverse")
+
+    # ③ 未注册的来源永远不占位（防止配置里写错名字后被静默当成可用）。
+    monkeypatch.delenv("SCIVERSE_API_TOKEN", raising=False)
+    assert resolve_sources(("no-such-source", "openalex", "arxiv"), 1) == ("openalex",)
+    # ④ 可用来源不足上限时不凑数，不重复、不编造。
+    assert resolve_sources(("openalex",), 2) == ("openalex",)

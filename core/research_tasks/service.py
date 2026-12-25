@@ -33,7 +33,7 @@ from core.research_tasks.normalize import dedupe_candidates
 from core.research_tasks.detect import SearchIntent
 from core.research_tasks.planner import plan_queries
 from core.research_tasks.ranking import rank_candidates
-from core.research_tasks.sources import call_source
+from core.research_tasks.sources import call_source, resolve_sources
 from core.research_tasks.synthesis import (
     SynthesisValidationError,
     synthesize_report,
@@ -207,7 +207,10 @@ class ResearchTaskService:
         self.conversations = conversations  # ConversationService（复用材料状态与归属）
         self.model_fn = model_fn  # None => 规则模式
         self.limits = limits or SearchLimits()
-        self.sources = sources[: self.limits.sources_per_query]
+        # 配额按**可用性**分配，不能直接切片：需要凭据的来源（Sciverse）
+        # 没配 token 时若仍占一个配额位，会把后面的 arxiv 整个挤掉，
+        # 表现为「检索结果莫名变少」。见 sources.resolve_sources。
+        self.sources = resolve_sources(sources, self.limits.sources_per_query)
         self._runner = runner or (lambda fn: threading.Thread(target=copy_context().run, args=(fn,), daemon=True).start())
 
     # ---- 连接与 DDL ----

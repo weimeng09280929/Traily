@@ -32,6 +32,8 @@ from typing import Any, Iterable, Optional
 
 import requests
 
+from core.tools.search_result import SearchResults
+
 logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.sciverse.space"
@@ -63,36 +65,66 @@ def _headers() -> dict[str, str]:
     return headers
 
 
-def _request(method: str, path: str, **kwargs) -> Optional[dict]:
-    """统一发请求 + 错误处理。
+def _request_strict(method: str, path: str, *, params=None, json=None, timeout=None):
+    """发请求，失败**抛异常**并带 ``sra_call_info``；返回 ``(data, response)``。
 
-    Sciverse 的错误码语义和 HTTP 状态码一致，但有两类必须区别对待：
-    - 400/401/403/404 是**调用方错误**，重试只会重复失败，直接返回 None；
-    - 429/5xx 是**临时故障**，重试有意义（交给调用方决定，这里只记日志）。
+    为什么要分成「严格」和「宽松」两条路：两个用途对失败的处理完全不同。
+
+    - ``agentic_search`` / ``read_content`` 等被 ``stages/*/agents.py`` 直接
+      调用的接口，失败必须是「返回空」——让研究流程继续跑，不能因为一个
+      可选证据源挂了就中断整条流水线。
+    - ``search_meta_results`` 要给检索链路产出**显式状态**：限流、超时、
+      认证失败必须是 ``error`` + 对应 ``error_class``，而不是被压成
+      ``zero``（「没有结果」）。把失败悄悄变成「零结果」，正是本项目
+      反复强调要避免的静默失效。
+
+    所以底层只做一件事：把异常原样抛上去（``http_get`` / ``http_post``
+    已挂好 ``sra_call_info``），由上层决定吞掉还是上报。
     """
+    from core.tools import http as _http
+
     url = f"{_BASE_URL}{path}"
+    timeout = _TIMEOUT if timeout is None else timeout
+    if method.upper() == "POST":
+        resp = _http.http_post(url, timeout=timeout, json=json, headers=_headers())
+    else:
+        resp = _http.http_get(url, timeout=timeout, params=params, headers=_headers())
+    # 3xx 已由统一出口转成 HTTPError；其余非 2xx 在这里统一转。
+    resp.raise_for_status()
     try:
-        resp = requests.request(method, url, headers=_headers(),
-                                timeout=kwargs.pop("timeout", _TIMEOUT), **kwargs)
-    except requests.RequestException as exc:
-        logger.warning("Sciverse %s 请求失败: %s", path, exc)
-        return None
-    if resp.status_code == 200:
+        return resp.json(), resp
+    except ValueError as exc:
+        # 非 JSON 是 parse_error。挂上调用痕迹，诊断才完整。
+        exc.sra_call_info = getattr(resp, "sra_call_info", [])
+        raise
+
+
+def _request(method: str, path: str, **kwargs) -> Optional[dict]:
+    """发请求，失败返回 ``None``（客户端对外的统一降级语义）。
+
+    走 ``core/tools/http`` 的统一出口，而不是裸 ``requests``：来源检索的
+    代理策略（``SRA_SOURCE_DIRECT``）、调用审计、错误分类，以及测试对
+    「所有来源同一出口」的统一 mock，全部收口在 ``core/tools/http.py``。
+    先前这里直接调 ``requests.request``，导致 ``SOURCE_FUNCS`` 的契约测试
+    对 Sciverse 的 8 个场景全部失效——测试抓不到请求，自然也就验证不了
+    错误分类。
+    """
+    try:
+        return _request_strict(method, path, **kwargs)[0]
+    except (requests.RequestException, ValueError) as exc:
+        # 把服务端的 details 拿出来，比只记状态码有用得多——
+        # 字段名写错时它明确会告诉你哪个字段不对。
+        detail = ""
+        body = getattr(getattr(exc, "response", None), "text", "")
         try:
-            return resp.json()
-        except ValueError:
-            logger.warning("Sciverse %s 返回非 JSON", path)
-            return None
-    # 把服务端的 details 拿出来，比只记状态码有用得多——
-    # 字段名写错时它明确会告诉你哪个字段不对。
-    detail = ""
-    try:
-        payload = resp.json()
-        detail = str(payload.get("details") or payload.get("message") or "")[:300]
-    except ValueError:
-        detail = resp.text[:300]
-    logger.warning("Sciverse %s HTTP %s: %s", path, resp.status_code, detail)
-    return None
+            payload = exc.response.json()  # type: ignore[union-attr]
+            detail = str(payload.get("details") or payload.get("message") or "")[:300]
+        except Exception:
+            detail = (body or "")[:300]
+        logger.warning(
+            "Sciverse %s 请求失败 (%s): %s", path, type(exc).__name__, detail or exc
+        )
+        return None
 
 
 # ===========================================================================
@@ -360,9 +392,10 @@ def agentic_search(
     """
     if not is_available() or not query.strip() or max_results <= 0:
         return []
+    top_k = max(1, min(int(max_results), 100))
     payload: dict[str, Any] = {
         "query": query[:4096],
-        "top_k": max(1, min(int(max_results), 100)),
+        "top_k": top_k,
     }
     if filters:
         payload["filters"] = filters
@@ -372,7 +405,11 @@ def agentic_search(
     if data is None:
         return []
     time.sleep(_RATE_LIMIT_SLEEP)
-    return parse_agentic_response(data, source_subquery=source_subquery)
+    evidences = parse_agentic_response(data, source_subquery=source_subquery)
+    # 本地再截一次：服务端可能**静默忽略**参数而返回默认 10 条（``limit`` 写错
+    # 时就是这个表现）。不截断的话「只要 2 条」会悄悄变成 10 条，把下游的
+    # 配额与成本估算全部带偏。
+    return evidences[:top_k]
 
 
 # ===========================================================================
@@ -390,7 +427,50 @@ def meta_search(
     source_subquery: str = "",
     timeout: int = _TIMEOUT,
 ) -> list[SciverseEvidence]:
-    """字段化元数据检索（筛选 / 排序 / 分面）。
+    """字段化元数据检索（筛选 / 排序 / 分面）。失败返回空列表。
+
+    参数说明见 :func:`search_meta_results`；两者的区别只在失败时要不要
+    把错误抛出去——研究流程用这个（降级为空，不中断流水线），检索链路用
+    严格版（要显式的 error / error_class）。
+    """
+    if not is_available() or max_results <= 0:
+        return []
+    try:
+        return list(search_meta_results(
+            query=query, filters=filters, sort=sort, fields=fields,
+            max_results=max_results, page=page,
+            source_subquery=source_subquery, timeout=timeout,
+        ))
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("Sciverse meta-search 检索失败（query=%r）: %s", query, exc)
+        return []
+
+
+def search_meta_results(
+    query: str = "",
+    filters: Optional[Iterable[dict]] = None,
+    sort: Optional[Iterable[dict]] = None,
+    fields: Optional[Iterable[str]] = None,
+    max_results: int = 10,
+    page: int = 1,
+    source_subquery: str = "",
+    timeout: int = _TIMEOUT,
+) -> SearchResults:
+    """``meta-search`` 的**严格版**：失败抛异常，成功返回带诊断的 ``SearchResults``。
+
+    与 :func:`meta_search` 的区别只有一处，但很关键：**失败不吞**。
+
+    检索链路（``ResearchTaskService``）必须能回答「这个来源是没结果，还是
+    挂了」。``meta_search`` 把 429／超时／401 全压成空列表，任务层只能记成
+    ``zero``（没有结果），用户看到的就是「没找到相关文献」——真实原因被
+    掩盖。这里让异常穿上去，由 ``call_source`` 的 ``error_details`` 分类成
+    ``rate_limited`` / ``timeout`` / ``authentication``，界面才能给出
+    「稍后重试」还是「检查 token」的正确处置。
+
+    返回值额外带上 ``raw_count`` 与 ``parse_errors``：
+    - ``raw_count`` 是服务端返回的原始条目数（不是解析后的）；
+    - ``parse_errors`` 是被跳过的坏条目数，非零时 ``status="partial"``，
+      对应「部分论文解析失败」的降级说明。
 
     Args:
         query: 模糊词。与 ``sort`` 同传时按字段硬排，``query`` 退化为命中过滤。
@@ -407,18 +487,23 @@ def meta_search(
         fields: 投影字段名，须与 meta-catalog 一致。
         max_results: 页大小，1–200。
 
+    Raises:
+        requests.RequestException: 网络、超时、限流、认证失败等，已带
+            ``sra_call_info``（统一出口挂上的调用痕迹）。
+        ValueError: 响应不是合法 JSON（``parse_error``）。
+
     Warning:
         参数名是 ``page_size``；早期代码用 ``limit``，实测直接
         **HTTP 400 extra_forbidden**——和 agentic-search 的静默忽略不同，
         这个接口会明确报错，整条调用链等于完全不可用。
     """
-    if not is_available() or max_results <= 0:
-        return []
+    if max_results <= 0:
+        return SearchResults()
     payload: dict[str, Any] = {
         "page": max(1, int(page)),
         "page_size": max(1, min(int(max_results), 200)),
     }
-    if query.strip():
+    if (query or "").strip():
         payload["query"] = query.strip()[:2048]
     if filters:
         payload["filters"] = list(filters)
@@ -426,11 +511,23 @@ def meta_search(
         payload["sort"] = list(sort)
     if fields:
         payload["fields"] = list(fields)
-    data = _request("POST", "/meta-search", json=payload, timeout=timeout)
-    if data is None:
-        return []
+    data, resp = _request_strict("POST", "/meta-search", json=payload, timeout=timeout)
     time.sleep(_RATE_LIMIT_SLEEP)
-    return parse_meta_response(data, source_subquery=source_subquery)
+    raw_items = (data or {}).get("results") or []
+    evidences = parse_meta_response(data or {}, source_subquery=source_subquery)
+    # 与 agentic-search 同理：服务端可能返回超出页大小的条目，本地再截一次，
+    # 保证「要几条给几条」这条契约不依赖服务端是否守规矩。
+    page_size = payload["page_size"]
+    evidences = evidences[:page_size]
+    return SearchResults(
+        evidences,
+        response=resp,
+        raw_count=len(raw_items) if isinstance(raw_items, list) else len(evidences),
+        # 原始条目数多于解析成功数 → 有坏条目被跳过，状态降为 partial。
+        parse_errors=(
+            max(0, len(raw_items) - len(evidences)) if isinstance(raw_items, list) else 0
+        ),
+    )
 
 
 def build_year_filter(year_from: Optional[int] = None,

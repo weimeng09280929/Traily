@@ -104,3 +104,49 @@ def http_get(url, *, timeout, params=None, headers=None, max_bytes=None):
         raise
     finally:
         record["elapsed_ms"] = round((time.monotonic()-started)*1000,3)
+
+
+def http_post(url, *, timeout, json=None, headers=None):
+    """来源检索统一 POST：与 ``http_get`` 同一出口，同一套代理与审计策略。
+
+    为什么必须走这里而不是直接 ``requests.post``：检索来源的代理策略、
+    审计埋点、错误分类都在本模块。绕过它的调用方在测试里无法被统一 mock，
+    「每个来源都遵守同一出口约束」这条契约就断了——Sciverse 接入时正是
+    因为这个原因被判 8 个场景全挂。
+
+    与 GET 的差异：
+    - 不跟随重定向（同 GET）：来源配置错误应当暴露，不应被静默吞掉；
+    - 不设 ``max_bytes`` 流式上限：POST 请求体是我们自己构造的检索参数，
+      响应是结构化 JSON 元数据，体量可控，逐块读再拼反而更绕。
+    """
+    from core.invocation_audit import ACTIVE
+    from core.tools.search_result import retry_delay
+    audit = ACTIVE.get()
+    host = urlparse(url).hostname or "source"
+    trace = []
+    ticket = audit.begin("network", "source", host) if audit else None
+    started = time.monotonic()
+    record = {"started_at": datetime.now(timezone.utc).isoformat(), "host": host}
+    trace.append(record)
+    try:
+        response = requests.post(url, json=json, headers=headers, timeout=timeout,
+                                 proxies=_source_proxies(), allow_redirects=False)
+        record["http_status"] = response.status_code
+        if audit:
+            audit.finish(ticket, outcome="success" if response.status_code < 300 else "http_error",
+                         http_status=response.status_code,
+                         retry_after=retry_delay(response.headers.get("Retry-After")))
+        response.sra_call_info = trace
+        if 300 <= response.status_code < 400:
+            error = requests.HTTPError("来源返回重定向，请核对来源配置", response=response)
+            error.sra_call_info = trace
+            raise error
+        return response
+    except requests.RequestException as exc:
+        record["error_class"] = type(exc).__name__
+        exc.sra_call_info = trace
+        if audit:
+            audit.finish(ticket, outcome=type(exc).__name__)
+        raise
+    finally:
+        record["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
